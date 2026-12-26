@@ -1,0 +1,316 @@
+import { describe, expect, it } from "vitest";
+import {
+  findActionBar,
+  findSocialContextHeader,
+  findSocialCountsRow,
+  prepareForCapture,
+} from "../src/content/cleaner";
+import { DEFAULT_SETTINGS } from "../src/shared/types";
+
+describe("cleaner", () => {
+  it("hides classic action bar, preceding hr, and comment box while preserving body copy", async () => {
+    document.body.innerHTML = `
+      <header id="global-nav" style="position: fixed;">Nav</header>
+      <main>
+        <div data-urn="urn:li:activity:1" id="post">
+          <a href="/in/jane/">Jane Doe</a>
+          <p id="body-text">I really like this approach — leave a comment with your thoughts!</p>
+          <div class="social-details-social-counts" id="counts">42 reactions • 8 comments</div>
+          <hr id="divider" />
+          <div class="feed-shared-social-action-bar" id="bar">
+            <button>Like</button>
+            <button>Comment</button>
+            <button>Repost</button>
+            <button>Send</button>
+          </div>
+          <div class="comments-comment-box" id="comment-box">
+            <textarea placeholder="Add a comment..."></textarea>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const nav = document.getElementById("global-nav")!;
+    const bar = document.getElementById("bar")!;
+    const divider = document.getElementById("divider")!;
+    const commentBox = document.getElementById("comment-box")!;
+    const bodyText = document.getElementById("body-text")!;
+    const counts = document.getElementById("counts")!;
+
+    expect(findActionBar(post)).toBe(bar);
+    expect(findSocialCountsRow(post)).toBe(counts);
+
+    const prep = await prepareForCapture(post, {
+      ...DEFAULT_SETTINGS,
+      hideActionBar: true,
+      hideSocialCounts: false,
+    });
+
+    expect(bar.style.display).toBe("none");
+    expect(divider.style.display).toBe("none");
+    expect(commentBox.style.display).toBe("none");
+    expect(nav.style.opacity).toBe("0");
+    expect(nav.style.visibility).toBe("hidden");
+    expect(bodyText.style.display).toBe("");
+    expect(counts.style.display).toBe("");
+
+    prep.restore();
+
+    expect(bar.style.display).toBe("");
+    expect(divider.style.display).toBe("");
+    expect(commentBox.style.display).toBe("");
+    expect(nav.style.opacity).toBe("");
+    expect(nav.style.visibility).toBe("");
+  });
+
+  it("finds and hides action bar with obfuscated class names without touching prose", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post">
+          <div class="hdr"><a href="/in/bob/">Bob Lee</a></div>
+          <div class="copy" id="copy">
+            People like to comment and repost great tips, or send them to a teammate.
+          </div>
+          <hr id="hr" />
+          <div class="z9x8c7" id="obf-bar">
+            <button aria-label="React Like"><span>Like</span></button>
+            <button aria-label="Comment"><span>Comment</span></button>
+            <button aria-label="Repost"><span>Repost</span></button>
+            <button aria-label="Send"><span>Send</span></button>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const bar = document.getElementById("obf-bar")!;
+    const copy = document.getElementById("copy")!;
+
+    expect(findActionBar(post)).toBe(bar);
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(bar.style.display).toBe("none");
+    expect(copy.style.display).toBe("");
+    expect(copy.style.visibility).toBe("");
+
+    prep.restore();
+    expect(bar.style.display).toBe("");
+  });
+
+  it("hides extension host and restores inline styles verbatim", async () => {
+    document.body.innerHTML = `
+      <div id="ext-host" style="pointer-events: none;"></div>
+      <div id="post">
+        <a href="/in/kate/">Kate</a>
+        <div id="bar" style="opacity: 0.9;">
+          <button>Like</button>
+          <button>Comment</button>
+          <button>Repost</button>
+        </div>
+      </div>
+    `;
+
+    const post = document.getElementById("post")!;
+    const bar = document.getElementById("bar")!;
+    const extHost = document.getElementById("ext-host")!;
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS, extHost);
+    expect(extHost.style.display).toBe("none");
+    expect(bar.style.display).toBe("none");
+
+    prep.restore();
+    expect(extHost.style.display).toBe("");
+    expect(extHost.style.pointerEvents).toBe("none");
+    expect(bar.style.display).toBe("");
+    expect(bar.style.opacity).toBe("0.9");
+  });
+
+  it("hides social counts row and header controls when enabled", async () => {
+    document.body.innerHTML = `
+      <div id="post">
+        <div class="header">
+          <a href="/in/leo/">Leo</a>
+          <button id="follow">+ Follow</button>
+          <button id="menu" aria-label="Open control menu">...</button>
+          <button id="dismiss" aria-label="Dismiss post">x</button>
+        </div>
+        <p id="text">Great read.</p>
+        <div id="counts">128 reactions • 14 comments</div>
+        <div id="bar">
+          <button>Like</button>
+          <button>Comment</button>
+        </div>
+      </div>
+    `;
+
+    const post = document.getElementById("post")!;
+    const prep = await prepareForCapture(post, {
+      ...DEFAULT_SETTINGS,
+      hideActionBar: true,
+      hideSocialCounts: true,
+      hideHeaderControls: true,
+    });
+
+    expect(document.getElementById("counts")!.style.display).toBe("none");
+    expect(document.getElementById("bar")!.style.display).toBe("none");
+    expect(document.getElementById("follow")!.style.opacity).toBe("0");
+    expect(document.getElementById("follow")!.style.visibility).toBe("hidden");
+    expect(document.getElementById("menu")!.style.opacity).toBe("0");
+    expect(document.getElementById("menu")!.style.visibility).toBe("hidden");
+    expect(document.getElementById("dismiss")!.style.opacity).toBe("0");
+    expect(document.getElementById("dismiss")!.style.visibility).toBe("hidden");
+    expect(document.getElementById("text")!.style.visibility).toBe("");
+
+    prep.restore();
+    expect(document.getElementById("counts")!.style.display).toBe("");
+    expect(document.getElementById("follow")!.style.opacity).toBe("");
+    expect(document.getElementById("follow")!.style.visibility).toBe("");
+  });
+
+  it("finds obfuscated action bar with reaction picker even when comments with Like buttons appear below", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post">
+          <div class="hdr"><a href="/in/author/">Jane Author</a></div>
+          <p id="post-body">Here is a real post body discussing great engineering practices.</p>
+          <div class="action-bar-x" id="main-bar">
+            <div class="react-wrap">
+              <button aria-label="React Like">Like</button>
+              <button aria-label="Celebrate">Celebrate</button>
+              <button aria-label="Support">Support</button>
+              <button aria-label="Love">Love</button>
+              <button aria-label="Insightful">Insightful</button>
+              <button aria-label="Funny">Funny</button>
+            </div>
+            <button aria-label="Comment">Comment</button>
+            <button aria-label="Repost">Repost</button>
+            <button aria-label="Send">Send</button>
+          </div>
+          <div class="comments-wrap" id="comments-list">
+            <div class="comment-item">
+              <a href="/in/commenter-1/">Bob Commenter</a>
+              <p>Totally agree with this!</p>
+              <button aria-label="Like comment">Like</button>
+              <button aria-label="Reply to comment">Reply</button>
+            </div>
+            <div class="comment-item">
+              <a href="/in/commenter-2/">Alice Commenter</a>
+              <p>Nice breakdown.</p>
+              <button aria-label="Like comment">Like</button>
+              <button aria-label="Comment on reply">Comment</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const mainBar = document.getElementById("main-bar")!;
+    const postBody = document.getElementById("post-body")!;
+
+    expect(findActionBar(post)).toBe(mainBar);
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(mainBar.style.display).toBe("none");
+    expect(postBody.style.display).toBe("");
+
+    prep.restore();
+    expect(mainBar.style.display).toBe("");
+  });
+
+  it("hides 'Followed by' social-context banner, divider, + Follow, and action bar while preserving core post", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post" class="card-xyz">
+          <div id="social-row" class="row-top">
+            <img src="avatar1.jpg" alt="" />
+            <a href="/in/philip-williams/"><span>Followed by <strong>Philip Williams</strong></span></a>
+            <div class="ctrls">
+              <button aria-label="Open control menu">...</button>
+              <button aria-label="Dismiss post">x</button>
+            </div>
+          </div>
+          <hr id="top-divider" />
+          <div id="author-row" class="row-author">
+            <a href="/in/james-cuff/">James Cuff • 2nd</a>
+            <span>unix whisperer and hpc apprentice</span>
+            <span>9h •</span>
+            <button id="follow-btn">+ Follow</button>
+          </div>
+          <p id="post-text">proof the silent generation way out boomer boomers<button>... more</button></p>
+          <img id="post-image" src="emojis.png" alt="emojis" />
+          <div id="bar">
+            <button>Like</button>
+            <button>Comment</button>
+            <button>Repost</button>
+            <button>Send</button>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const socialRow = document.getElementById("social-row")!;
+    const topDivider = document.getElementById("top-divider")!;
+    const authorRow = document.getElementById("author-row")!;
+    const followBtn = document.getElementById("follow-btn")!;
+    const postText = document.getElementById("post-text")!;
+    const postImage = document.getElementById("post-image")!;
+    const bar = document.getElementById("bar")!;
+
+    expect(findSocialContextHeader(post)).toBe(socialRow);
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(socialRow.style.display).toBe("none");
+    expect(topDivider.style.display).toBe("none");
+    expect(followBtn.style.opacity).toBe("0");
+    expect(followBtn.style.visibility).toBe("hidden");
+    expect(bar.style.display).toBe("none");
+    expect(authorRow.style.display).toBe("");
+    expect(postText.style.display).toBe("");
+    expect(postImage.style.display).toBe("");
+
+    prep.restore();
+    expect(socialRow.style.display).toBe("");
+    expect(topDivider.style.display).toBe("");
+    expect(followBtn.style.opacity).toBe("");
+    expect(followBtn.style.visibility).toBe("");
+    expect(bar.style.display).toBe("");
+  });
+
+  it("matches likes this, commented on this, and Suggested banners", () => {
+    const cases = ["Alice likes this", "Bob commented on this", "Suggested"];
+    for (const label of cases) {
+      document.body.innerHTML = `
+        <div id="post">
+          <div id="banner"><span>${label}</span><button aria-label="Dismiss">x</button></div>
+          <div id="author"><a href="/in/real/">Real Author</a><span>2h •</span></div>
+          <p>Some content.</p>
+        </div>
+      `;
+      const post = document.getElementById("post")!;
+      const banner = document.getElementById("banner")!;
+      expect(findSocialContextHeader(post)).toBe(banner);
+    }
+  });
+
+  it("returns null for findSocialContextHeader on a normal post without a social-context banner", () => {
+    document.body.innerHTML = `
+      <div id="post">
+        <div id="author">
+          <a href="/in/jane-doe/">Jane Doe</a>
+          <span>Staff Engineer</span>
+          <span>3h •</span>
+        </div>
+        <p>No banner above this post.</p>
+        <div id="bar">
+          <button>Like</button>
+          <button>Comment</button>
+        </div>
+      </div>
+    `;
+    const post = document.getElementById("post")!;
+    expect(findSocialContextHeader(post)).toBeNull();
+  });
+});

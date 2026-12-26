@@ -1,0 +1,581 @@
+import type { ExtensionSettings } from "../shared/types";
+import { matchActionKind } from "./detector";
+
+const KNOWN_SOCIAL_CONTEXT_SELECTORS = [
+  ".update-components-header",
+  ".feed-shared-header",
+  '[data-view-name="feed-header"]',
+  '[data-view-name="feed-social-context"]',
+].join(",");
+
+const KNOWN_ACTION_BAR_SELECTORS = [
+  ".feed-shared-social-action-bar",
+  ".social-details-social-actions",
+  '[data-view-name="feed-action-bar"]',
+].join(",");
+
+const KNOWN_SOCIAL_COUNTS_SELECTORS = [
+  ".social-details-social-counts",
+  '[data-view-name="feed-reaction-count"]',
+  ".update-v2-social-activity__counts",
+].join(",");
+
+const KNOWN_OVERLAY_SELECTORS = [
+  "#global-nav",
+  ".global-nav",
+  "#msg-overlay",
+  ".msg-overlay-container",
+  ".artdeco-toasts",
+  ".feed-new-update-pill",
+  '[role="banner"]',
+  "body > header",
+].join(",");
+
+const AUTHOR_LINK_SELECTOR = 'a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]';
+
+export const SOCIAL_CONTEXT_TEXT_RE =
+  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|commented|reposted|reacted)(?:\s+this)?)$/i;
+
+const TIMESTAMP_PATTERN_RE = /\b\d+\s*(?:m|h|d|w|mo|yr)s?\s*[•·]/i;
+
+function getNonButtonText(el: Element): string {
+  let out = "";
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += node.textContent ?? "";
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const elem = node as Element;
+    if (elem.tagName === "BUTTON" || elem.getAttribute("role") === "button") {
+      return;
+    }
+    if (
+      elem.tagName === "SVG" ||
+      elem.tagName === "svg" ||
+      elem.tagName === "SCRIPT" ||
+      elem.tagName === "STYLE"
+    ) {
+      return;
+    }
+    for (const child of Array.from(elem.childNodes)) {
+      walk(child);
+    }
+  };
+  walk(el);
+  return out.replace(/\s+/g, " ").trim();
+}
+
+function containsPostBodyOrTimestamp(el: Element): boolean {
+  if (el.querySelector("video")) return true;
+  const text = getNonButtonText(el);
+  if (text.length > 140) return true;
+  if (TIMESTAMP_PATTERN_RE.test(text)) return true;
+  return false;
+}
+
+function isEmptyDividerElement(el: HTMLElement): boolean {
+  if (el.tagName === "HR") return true;
+  if (el.tagName !== "DIV") return false;
+  if ((el.textContent ?? "").trim().length > 0) return false;
+  if (el.querySelector("img, video, svg, input, textarea, button, a")) return false;
+  const rect = el.getBoundingClientRect();
+  return rect.height <= 2;
+}
+
+function findFirstTimestampElement(postEl: HTMLElement): Element | null {
+  const candidates = Array.from(postEl.querySelectorAll("span, div, p, time"));
+  for (const el of candidates) {
+    if (el.children.length > 3) continue;
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (text.length > 0 && text.length <= 40 && TIMESTAMP_PATTERN_RE.test(text)) {
+      return el;
+    }
+  }
+  return null;
+}
+
+export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null {
+  const known = postEl.querySelector<HTMLElement>(KNOWN_SOCIAL_CONTEXT_SELECTORS);
+  if (known && postEl.contains(known) && !containsPostBodyOrTimestamp(known)) {
+    return known;
+  }
+
+  const firstTimestamp = findFirstTimestampElement(postEl);
+
+  // Scan elements in the upper portion of the post (before the first timestamp, if present).
+  const elements = Array.from(
+    postEl.querySelectorAll<HTMLElement>("div, header, section, p, span")
+  );
+  let match: HTMLElement | null = null;
+
+  for (const el of elements) {
+    if (firstTimestamp) {
+      const pos = el.compareDocumentPosition(firstTimestamp);
+      // Skip elements that contain or follow the timestamp (author header / post body).
+      if (
+        el === firstTimestamp ||
+        el.contains(firstTimestamp) ||
+        !(pos & Node.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        continue;
+      }
+    }
+    if (el.tagName === "BUTTON" || el.closest('button, [role="button"]')) continue;
+    if (containsPostBodyOrTimestamp(el)) continue;
+
+    const text = getNonButtonText(el);
+    if (text.length === 0 || text.length > 120) continue;
+
+    if (SOCIAL_CONTEXT_TEXT_RE.test(text)) {
+      match = el;
+      break;
+    }
+  }
+
+  if (!match) {
+    return null;
+  }
+
+  // Climb up to the outermost banner row that still only represents the social-context line
+  // (plus its avatar and right-side "..." / "×" control buttons).
+  let current: HTMLElement = match;
+  let currentText = getNonButtonText(current);
+
+  while (current.parentElement && current.parentElement !== postEl) {
+    const parent = current.parentElement;
+    if (firstTimestamp && parent.contains(firstTimestamp)) break;
+    if (containsPostBodyOrTimestamp(parent)) break;
+
+    const parentText = getNonButtonText(parent);
+    if (!SOCIAL_CONTEXT_TEXT_RE.test(parentText)) break;
+    // Stop if climbing up pulls in a different block of text (e.g. an unrelated author row).
+    if (parentText !== currentText && parentText.length > currentText.length + 12) break;
+
+    current = parent;
+    currentText = parentText;
+  }
+
+  return current;
+}
+
+export function findActionBar(postEl: HTMLElement): HTMLElement | null {
+  const known = postEl.querySelector<HTMLElement>(KNOWN_ACTION_BAR_SELECTORS);
+  if (known) {
+    return known;
+  }
+
+  // Class-agnostic fallback: locate Like/Comment/Repost/Send buttons inside postEl
+  // and score compact ancestors so comments/reaction pickers below the bar don't confuse us.
+  const buttons = Array.from(postEl.querySelectorAll<HTMLElement>('button, [role="button"]'));
+  const actionButtons: Array<{ el: HTMLElement; kind: string }> = [];
+
+  for (const btn of buttons) {
+    const kind = matchActionKind(btn);
+    if (kind) {
+      actionButtons.push({ el: btn, kind });
+    }
+  }
+
+  if (actionButtons.length < 2) {
+    return null;
+  }
+
+  const candidateMap = new Map<HTMLElement, number>();
+  for (const { el } of actionButtons) {
+    let anc: HTMLElement | null = el.parentElement;
+    for (let depth = 0; depth < 4 && anc && anc !== postEl; depth++) {
+      if (anc.querySelector(AUTHOR_LINK_SELECTOR)) {
+        break;
+      }
+      const proseLength = (anc.textContent ?? "").replace(/\s+/g, " ").trim().length;
+      if (proseLength > 160) {
+        break;
+      }
+      const kinds = new Set<string>();
+      for (const item of actionButtons) {
+        if (anc.contains(item.el)) {
+          kinds.add(item.kind);
+        }
+      }
+      if (kinds.size >= 2) {
+        candidateMap.set(anc, kinds.size);
+        break;
+      }
+      anc = anc.parentElement;
+    }
+  }
+
+  if (candidateMap.size === 0) {
+    return null;
+  }
+
+  // Deduplicate nested candidates (keep the tightest or outermost compact bar).
+  // Here each button added its tightest valid ancestor; prefer higher distinct kind count,
+  // and tie-break to the earliest in DOM order (main post action bar precedes comments).
+  const candidates = Array.from(candidateMap.entries());
+  // Also allow a shared parent that combines multiple tight sub-bars if compact and author-free.
+  const expanded = new Map<HTMLElement, number>(candidateMap);
+  for (const [el] of candidates) {
+    const parent = el.parentElement;
+    if (!parent || parent === postEl) continue;
+    if (parent.querySelector(AUTHOR_LINK_SELECTOR)) continue;
+    const proseLength = (parent.textContent ?? "").replace(/\s+/g, " ").trim().length;
+    if (proseLength > 160) continue;
+    const kinds = new Set<string>();
+    for (const item of actionButtons) {
+      if (parent.contains(item.el)) {
+        kinds.add(item.kind);
+      }
+    }
+    if (kinds.size > (expanded.get(el) ?? 0)) {
+      expanded.set(parent, kinds.size);
+    }
+  }
+
+  let bestEl: HTMLElement | null = null;
+  let bestKinds = -1;
+
+  for (const [el, kindCount] of expanded.entries()) {
+    if (kindCount > bestKinds) {
+      bestEl = el;
+      bestKinds = kindCount;
+    } else if (kindCount === bestKinds && bestEl) {
+      const pos = bestEl.compareDocumentPosition(el);
+      if (pos & Node.DOCUMENT_POSITION_CONTAINS) {
+        // Prefer the tighter container when kind counts are equal.
+        bestEl = el;
+      } else if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
+        bestEl = el;
+      }
+    }
+  }
+
+  if (!bestEl) {
+    return null;
+  }
+
+  // If the action bar is wrapped in a thin container with only an optional <hr>, return that wrapper.
+  const parent = bestEl.parentElement;
+  if (parent && parent !== postEl && parent.children.length <= 2) {
+    const siblingElements = Array.from(parent.children).filter((c) => c !== bestEl);
+    const onlyDividerSiblings = siblingElements.every(
+      (sib) => sib.tagName === "HR" || (sib.textContent ?? "").trim().length === 0
+    );
+    if (onlyDividerSiblings && !parent.querySelector(AUTHOR_LINK_SELECTOR)) {
+      return parent;
+    }
+  }
+
+  return bestEl;
+}
+
+export function findSocialCountsRow(postEl: HTMLElement): HTMLElement | null {
+  const known = postEl.querySelector<HTMLElement>(KNOWN_SOCIAL_COUNTS_SELECTORS);
+  if (known) return known;
+
+  const actionBar = findActionBar(postEl);
+  if (!actionBar) return null;
+
+  // Walk preceding siblings looking for a compact counts row (e.g. "42 reactions • 8 comments").
+  let prev = actionBar.previousElementSibling;
+  for (let i = 0; i < 3 && prev instanceof HTMLElement; i++) {
+    if (prev.tagName === "HR") {
+      prev = prev.previousElementSibling;
+      continue;
+    }
+    const text = (prev.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (
+      text.length > 0 &&
+      text.length <= 120 &&
+      /\b\d[\d,.kKmM]*\s*(reactions?|likes?|comments?|reposts?|shares?)?\b/i.test(text) &&
+      (/\b(reactions?|likes?|comments?|reposts?|shares?)\b/i.test(text) ||
+        prev.querySelector("img, svg"))
+    ) {
+      return prev;
+    }
+    break;
+  }
+
+  return null;
+}
+
+export function findHeaderControls(postEl: HTMLElement): HTMLElement[] {
+  const controls = new Set<HTMLElement>();
+  const actionBar = findActionBar(postEl);
+  const buttons = Array.from(postEl.querySelectorAll<HTMLElement>('button, [role="button"]'));
+
+  for (const btn of buttons) {
+    if (actionBar?.contains(btn)) continue;
+    const aria = (btn.getAttribute("aria-label") ?? "").trim();
+    const text = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+    const label = `${aria} ${text}`.trim();
+
+    if (/^(follow|\+\s*follow|following|connect)\b/i.test(text) || /^follow\b/i.test(aria)) {
+      controls.add(btn);
+      continue;
+    }
+    if (
+      /open control menu|more options|more actions|post options/i.test(aria) ||
+      /^dismiss\b/i.test(aria) ||
+      /hide this post/i.test(aria)
+    ) {
+      controls.add(btn);
+      continue;
+    }
+    // Classic LinkedIn control menu / dismiss classes.
+    if (
+      btn.classList.contains("feed-shared-control-menu__trigger") ||
+      btn.classList.contains("feed-shared-update-v2__control-menu-trigger") ||
+      btn.classList.contains("feed-shared-control-menu__hide-post")
+    ) {
+      controls.add(btn);
+      continue;
+    }
+    void label;
+  }
+
+  return Array.from(controls);
+}
+
+function findSeeMoreButton(postEl: HTMLElement): HTMLElement | null {
+  const buttons = Array.from(postEl.querySelectorAll<HTMLElement>('button, [role="button"]'));
+  for (const btn of buttons) {
+    const text = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
+    const aria = (btn.getAttribute("aria-label") ?? "").trim();
+    if (/^(…|\.\.\.)?\s*(?:see\s+)?more$/i.test(text) || /^(?:see\s+)?more\b/i.test(aria)) {
+      return btn;
+    }
+  }
+  return null;
+}
+
+function findCommentSectionsAfterActionBar(
+  actionBar: HTMLElement,
+  postEl: HTMLElement
+): HTMLElement[] {
+  const toHide: HTMLElement[] = [];
+  let node: Element | null = actionBar;
+
+  // Climb briefly if actionBar is inside a thin wrapper whose next siblings are the comment box.
+  while (node && node !== postEl) {
+    let next = node.nextElementSibling;
+    while (next instanceof HTMLElement) {
+      const looksLikeComments =
+        next.matches(
+          '.comments-comments-list, .comments-comment-box, .social-details-social-activity__comment-box, [data-view-name*="comment"]'
+        ) ||
+        next.querySelector(
+          'textarea, [contenteditable="true"], input[placeholder*="comment" i], [aria-label*="comment" i]'
+        ) !== null ||
+        /add a comment|be the first to comment/i.test(next.textContent ?? "");
+
+      if (looksLikeComments || next.tagName === "HR") {
+        toHide.push(next);
+      }
+      next = next.nextElementSibling;
+    }
+    node = node.parentElement;
+  }
+
+  return toHide;
+}
+
+function isFixedOrSticky(el: HTMLElement): boolean {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return false;
+  }
+  const pos = window.getComputedStyle(el).position;
+  return pos === "fixed" || pos === "sticky";
+}
+
+function collectOverlayElements(postEl: HTMLElement): HTMLElement[] {
+  const overlays = new Set<HTMLElement>();
+
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(KNOWN_OVERLAY_SELECTORS))) {
+    if (!el.contains(postEl) && !postEl.contains(el)) {
+      overlays.add(el);
+    }
+  }
+
+  // Shallow scan of body descendants (up to depth 3) for any other fixed/sticky bars or chat docks.
+  const scan = (parent: Element, depth: number) => {
+    if (depth > 3) return;
+    for (const child of Array.from(parent.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child === postEl || child.contains(postEl) || postEl.contains(child)) {
+        // Still descend if child contains postEl? No, skip hiding ancestor; descend to check siblings inside it.
+        if (child.contains(postEl)) {
+          scan(child, depth + 1);
+        }
+        continue;
+      }
+      if (isFixedOrSticky(child)) {
+        overlays.add(child);
+      } else {
+        scan(child, depth + 1);
+      }
+    }
+  };
+
+  if (document.body) {
+    scan(document.body, 0);
+  }
+
+  return Array.from(overlays);
+}
+
+function waitFrames(count = 2): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = count;
+    const step = () => {
+      if (--remaining <= 0) {
+        resolve();
+      } else {
+        requestAnimationFrame(step);
+      }
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface CapturePrepResult {
+  restore: () => void;
+}
+
+export async function prepareForCapture(
+  postEl: HTMLElement,
+  settings: ExtensionSettings,
+  extensionHost?: HTMLElement | null,
+  scrollContainer?: HTMLElement | null
+): Promise<CapturePrepResult> {
+  const savedStyles = new Map<HTMLElement, string>();
+  const resumedVideos: HTMLVideoElement[] = [];
+
+  const rememberStyle = (el: HTMLElement) => {
+    if (!savedStyles.has(el)) {
+      savedStyles.set(el, el.style.cssText);
+    }
+  };
+
+  const applyImportant = (el: HTMLElement, prop: string, value: string) => {
+    rememberStyle(el);
+    el.style.setProperty(prop, value, "important");
+  };
+
+  // Optional: expand "...see more" / "... more" before measuring & hiding.
+  if (settings.expandSeeMore) {
+    const seeMore = findSeeMoreButton(postEl);
+    if (seeMore) {
+      seeMore.click();
+      await delay(250);
+      await waitFrames(2);
+    }
+  }
+
+  // Hide top social-context banner ("Followed by ...", "X liked this", "Suggested", etc.)
+  // and its trailing divider so only the core post remains.
+  if (settings.hideSocialContext) {
+    const socialHeader = findSocialContextHeader(postEl);
+    if (socialHeader) {
+      let next = socialHeader.nextElementSibling;
+      applyImportant(socialHeader, "display", "none");
+
+      if (next instanceof HTMLElement && isEmptyDividerElement(next)) {
+        const afterDivider = next.nextElementSibling;
+        applyImportant(next, "display", "none");
+        next = afterDivider;
+      }
+
+      if (next instanceof HTMLElement && typeof window.getComputedStyle === "function") {
+        const postPadTop = parseFloat(window.getComputedStyle(postEl).paddingTop || "0");
+        const nextPadTop = parseFloat(window.getComputedStyle(next).paddingTop || "0");
+        if (postPadTop < 8 && nextPadTop < 8) {
+          applyImportant(next, "padding-top", "12px");
+        }
+      }
+    }
+  }
+
+  // Hide action bar (and adjacent divider + open comment section) so card collapses cleanly.
+  if (settings.hideActionBar) {
+    const actionBar = findActionBar(postEl);
+    if (actionBar) {
+      const prev = actionBar.previousElementSibling;
+      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+        applyImportant(prev, "display", "none");
+      }
+      for (const commentSection of findCommentSectionsAfterActionBar(actionBar, postEl)) {
+        applyImportant(commentSection, "display", "none");
+      }
+      applyImportant(actionBar, "display", "none");
+    }
+  }
+
+  // Optional: hide social reaction / comment count row.
+  if (settings.hideSocialCounts) {
+    const countsRow = findSocialCountsRow(postEl);
+    if (countsRow) {
+      const prev = countsRow.previousElementSibling;
+      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+        applyImportant(prev, "display", "none");
+      }
+      applyImportant(countsRow, "display", "none");
+    }
+  }
+
+  // Optional: hide header buttons (+ Follow, ..., x) without shifting author layout.
+  if (settings.hideHeaderControls) {
+    for (const ctrl of findHeaderControls(postEl)) {
+      applyImportant(ctrl, "opacity", "0");
+      applyImportant(ctrl, "visibility", "hidden");
+    }
+  }
+
+  // Hide our own Shadow DOM host with display: none so `.tab-btn.visible { visibility: visible }`
+  // inside its shadow root can never paint during capture.
+  if (extensionHost && !extensionHost.contains(postEl)) {
+    applyImportant(extensionHost, "display", "none");
+  }
+
+  // Hide fixed/sticky page overlays with both opacity: 0 and visibility: hidden so no descendant
+  // with `visibility: visible` can ever show through while preserving sticky element layout.
+  for (const overlayEl of collectOverlayElements(postEl)) {
+    applyImportant(overlayEl, "opacity", "0");
+    applyImportant(overlayEl, "visibility", "hidden");
+  }
+
+  // Pause playing videos inside the post for crisp still frames.
+  for (const video of Array.from(postEl.querySelectorAll("video"))) {
+    if (!video.paused) {
+      resumedVideos.push(video);
+      video.pause();
+    }
+  }
+
+  // Disable smooth scrolling during instant scroll-and-stitch.
+  if (document.documentElement) {
+    applyImportant(document.documentElement, "scroll-behavior", "auto");
+  }
+  if (scrollContainer && scrollContainer !== document.documentElement) {
+    applyImportant(scrollContainer, "scroll-behavior", "auto");
+  }
+
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    for (const [el, cssText] of savedStyles.entries()) {
+      el.style.cssText = cssText;
+    }
+    for (const video of resumedVideos) {
+      void video.play().catch(() => {});
+    }
+  };
+
+  return { restore };
+}

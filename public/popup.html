@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LinkedIn Post Screenshot</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <img class="logo" src="icons/icon48.png" alt="" width="24" height="24" />
+        <div>
+          <h1 class="title">LinkedIn Post Screenshot</h1>
+          <p class="subtitle">Hover any post and click the side tab</p>
+        </div>
+      </header>
+
+      <section class="section">
+        <h2 class="section-title">Cleanup</h2>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Hide Like / Comment / Repost bar</span>
+            <span class="toggle-hint">Also hides any open comment box below it</span>
+          </span>
+          <input type="checkbox" id="hideActionBar" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Hide 'Followed by / Liked by' banner</span>
+            <span class="toggle-hint">Removes the top social-context row and divider</span>
+          </span>
+          <input type="checkbox" id="hideSocialContext" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Hide reaction &amp; comment counts</span>
+            <span class="toggle-hint">Removes the summary row above the action bar</span>
+          </span>
+          <input type="checkbox" id="hideSocialCounts" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Hide header buttons</span>
+            <span class="toggle-hint">Hides + Follow, menu (&hellip;), and dismiss (&times;)</span>
+          </span>
+          <input type="checkbox" id="hideHeaderControls" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Auto-expand &ldquo;&hellip;see more&rdquo;</span>
+            <span class="toggle-hint">Expands truncated post text before capturing</span>
+          </span>
+          <input type="checkbox" id="expandSeeMore" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle">
+          <span class="toggle-text">
+            <span class="toggle-label">Clip rounded card corners</span>
+            <span class="toggle-hint">Produces transparent corners matching the card</span>
+          </span>
+          <input type="checkbox" id="roundedCorners" />
+          <span class="switch" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Side Tab Placement</h2>
+        <div class="segmented" role="radiogroup" aria-label="Side tab placement">
+          <label class="segment">
+            <input type="radio" name="tabSide" value="left" />
+            <span>Left</span>
+          </label>
+          <label class="segment">
+            <input type="radio" name="tabSide" value="right" />
+            <span>Right</span>
+          </label>
+        </div>
+      </section>
+
+      <footer class="footer" id="status" aria-live="polite">Saved automatically</footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

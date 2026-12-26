@@ -1,0 +1,182 @@
+import type { SliceSpec, TabSide } from "./types";
+
+export interface RectLike {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export interface TabPosition {
+  left: number;
+  top: number;
+  inside: boolean;
+  visible: boolean;
+}
+
+/**
+ * Computes a scroll target to bring a single-viewport post cleanly into view.
+ * Returns null if the post is already fully visible with the given margin.
+ */
+export function computeSingleScrollTarget(
+  rect: Pick<RectLike, "top" | "bottom">,
+  currentScrollTop: number,
+  viewportHeight: number,
+  maxScrollTop: number,
+  margin = 8
+): number | null {
+  if (rect.top >= margin && rect.bottom <= viewportHeight - margin) {
+    return null;
+  }
+
+  let target: number;
+  if (rect.top < margin) {
+    target = currentScrollTop + rect.top - margin;
+  } else {
+    target = currentScrollTop + (rect.bottom - (viewportHeight - margin));
+  }
+
+  const clamped = Math.max(0, Math.min(maxScrollTop, target));
+  return Math.abs(clamped - currentScrollTop) < 1 ? null : clamped;
+}
+
+/**
+ * Computes the next scroll position so the uncaptured top edge of a tall post
+ * aligns near `marginTop` pixels from the top of the viewport.
+ */
+export function computeNextSliceScroll(
+  rectTop: number,
+  capturedHeight: number,
+  currentScrollTop: number,
+  maxScrollTop: number,
+  marginTop = 8
+): number {
+  const desiredTop = currentScrollTop + rectTop + capturedHeight - marginTop;
+  return Math.max(0, Math.min(maxScrollTop, desiredTop));
+}
+
+/**
+ * Computes the visible slice rectangle to crop out of the current viewport capture
+ * for a (possibly tall) post. Returns null when no forward progress can be made.
+ */
+export function computeSliceGeometry(
+  rect: RectLike,
+  capturedHeight: number,
+  postHeight: number,
+  viewportWidth: number,
+  viewportHeight: number
+): { slice: SliceSpec; nextCapturedHeight: number } | null {
+  const remaining = postHeight - capturedHeight;
+  if (remaining <= 0.5) {
+    return null;
+  }
+
+  // Document-relative y of the uncaptured portion inside the viewport.
+  const sliceTopInViewport = rect.top + capturedHeight;
+  const sliceBottomInViewport = Math.min(rect.top + postHeight, viewportHeight);
+
+  const clampedTop = Math.max(0, sliceTopInViewport);
+  const clampedBottom = Math.min(viewportHeight, sliceBottomInViewport);
+  const rawHeight = clampedBottom - clampedTop;
+
+  if (rawHeight <= 0.5) {
+    return null;
+  }
+
+  // Clamp horizontal bounds to the viewport in case the card extends past an edge.
+  const clampedLeft = Math.max(0, rect.left);
+  const clampedRight = Math.min(viewportWidth, rect.right);
+  const rawWidth = clampedRight - clampedLeft;
+
+  if (rawWidth <= 0.5) {
+    return null;
+  }
+
+  // Guard against overshooting total postHeight due to subpixel rounding.
+  const sliceHeight = Math.min(rawHeight, remaining);
+
+  // If the top of the slice was above the viewport (e.g. bottom-of-page clamp),
+  // place it at its exact offset relative to the post top.
+  const destY = clampedTop - rect.top;
+
+  const slice: SliceSpec = {
+    srcX: clampedLeft,
+    srcY: clampedTop,
+    srcWidth: rawWidth,
+    srcHeight: sliceHeight,
+    destY,
+    viewportWidth,
+    viewportHeight,
+  };
+
+  const nextCapturedHeight = Math.max(capturedHeight, destY + sliceHeight);
+  return { slice, nextCapturedHeight };
+}
+
+/**
+ * Positions the slim side-tab button flush against the outer edge of a post card,
+ * falling back to an inset corner placement when there isn't enough gutter room.
+ */
+export function computeTabPosition(
+  postRect: RectLike,
+  viewportWidth: number,
+  viewportHeight: number,
+  side: TabSide,
+  tabWidth = 28,
+  tabHeight = 36
+): TabPosition {
+  const isVisible =
+    postRect.bottom > 24 &&
+    postRect.top < viewportHeight - 24 &&
+    postRect.width > 0 &&
+    postRect.height > 0;
+
+  if (!isVisible) {
+    return { left: -9999, top: -9999, inside: false, visible: false };
+  }
+
+  const gutterMargin = 4;
+  const insetOffset = 8;
+
+  let left: number;
+  let inside = false;
+
+  if (side === "right") {
+    const outsideLeft = postRect.right;
+    if (outsideLeft + tabWidth + gutterMargin <= viewportWidth) {
+      left = outsideLeft;
+    } else {
+      left = Math.min(
+        viewportWidth - tabWidth - gutterMargin,
+        postRect.right - tabWidth - insetOffset
+      );
+      inside = true;
+    }
+  } else {
+    const outsideLeft = postRect.left - tabWidth;
+    if (outsideLeft >= gutterMargin) {
+      left = outsideLeft;
+    } else {
+      left = Math.max(gutterMargin, postRect.left + insetOffset);
+      inside = true;
+    }
+  }
+
+  // Keep the tab aligned near the upper edge of the card, tracking smoothly as the user scrolls.
+  const preferredTop = postRect.top + 12;
+  const minViewportTop = 64; // stay clear of LinkedIn's top nav bar when scrolled past the card header
+  const maxTopInsidePost = postRect.bottom - tabHeight - 8;
+
+  let top = Math.max(preferredTop, minViewportTop);
+  top = Math.min(top, maxTopInsidePost);
+  top = Math.max(4, Math.min(viewportHeight - tabHeight - 4, top));
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    inside,
+    visible: true,
+  };
+}

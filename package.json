@@ -1,0 +1,36 @@
+{
+  "name": "linkedin-screenshot-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome extension that adds a slim side-tab button to LinkedIn posts to download clean PNG screenshots without the action bar.",
+  "author": "Diogo Sousa",
+  "license": "MIT",
+  "homepage": "https://github.com/0xDSousa/linkedin-screenshot-extension#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0xDSousa/linkedin-screenshot-extension.git"
+  },
+  "bugs": {
+    "url": "https://github.com/0xDSousa/linkedin-screenshot-extension/issues"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.24.2",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
