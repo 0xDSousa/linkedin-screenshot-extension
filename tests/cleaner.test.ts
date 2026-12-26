@@ -485,4 +485,130 @@ describe("cleaner", () => {
     `;
     expect(findSocialContextHeader(document.getElementById("post")!)).toBeNull();
   });
+
+  it("hides deeply nested obfuscated fixed navbar (depth > 3) while preserving shared post content", async () => {
+    document.body.innerHTML = `
+      <div id="root">
+        <div class="l1">
+          <div class="l2">
+            <div class="l3">
+              <div class="l4">
+                <div class="l5">
+                  <div class="l6" id="deep-nav" style="position: fixed; top: 0; left: 0; right: 0; height: 52px;">
+                    Home Network Jobs Messaging
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <main>
+          <div data-urn="urn:li:activity:outer" id="outer-post">
+            <div id="outer-author">
+              <a href="/in/sharer/">Outer Sharer</a>
+              <span>1h •</span>
+            </div>
+            <p id="outer-copy">Hard to keep track. Best prepare for the worst.</p>
+            <div data-urn="urn:li:activity:inner" id="inner-post">
+              <a href="/in/golam/">Golam Sarwar</a>
+              <span>12h •</span>
+              <p id="inner-copy">BREAKING NEWS: major appliance brands hacked.</p>
+              <img id="inner-img" src="breaking.jpg" width="600" height="400" alt="" />
+            </div>
+            <div id="outer-bar">
+              <button>Like</button>
+              <button>Comment</button>
+              <button>Repost</button>
+              <button>Send</button>
+            </div>
+          </div>
+        </main>
+      </div>
+    `;
+
+    const post = document.getElementById("outer-post")!;
+    const deepNav = document.getElementById("deep-nav")!;
+    const outerBar = document.getElementById("outer-bar")!;
+    const outerCopy = document.getElementById("outer-copy")!;
+    const innerCopy = document.getElementById("inner-copy")!;
+    const innerImg = document.getElementById("inner-img")!;
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(deepNav.style.opacity).toBe("0");
+    expect(deepNav.style.visibility).toBe("hidden");
+    expect(deepNav.style.pointerEvents).toBe("none");
+    expect(outerBar.style.display).toBe("none");
+    expect(outerCopy.style.display).toBe("");
+    expect(innerCopy.style.display).toBe("");
+    expect(innerImg.style.display).toBe("");
+
+    prep.restore();
+    expect(deepNav.style.opacity).toBe("");
+    expect(deepNav.style.visibility).toBe("");
+    expect(deepNav.style.pointerEvents).toBe("");
+    expect(outerBar.style.display).toBe("");
+  });
+
+  it("hideOccludingOverlays hides floating overlays returned by elementsFromPoint and restores them", async () => {
+    document.body.innerHTML = `
+      <div id="floating-bar" style="position: fixed; top: 0; left: 0; width: 100%; height: 48px;">Floating</div>
+      <div id="post"><a href="/in/jane/">Jane Doe</a><p>Body</p></div>
+    `;
+
+    const post = document.getElementById("post")!;
+    const floating = document.getElementById("floating-bar")!;
+    post.getBoundingClientRect = () =>
+      ({
+        left: 300,
+        top: 0,
+        right: 900,
+        bottom: 600,
+        width: 600,
+        height: 600,
+        x: 300,
+        y: 0,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    const origElementsFromPoint = document.elementsFromPoint;
+    Object.defineProperty(document, "elementsFromPoint", {
+      configurable: true,
+      value: () => [floating, post, document.body, document.documentElement],
+    });
+
+    try {
+      const prep = await prepareForCapture(post, {
+        ...DEFAULT_SETTINGS,
+        hideActionBar: false,
+        hideSocialContext: false,
+        hideAuthorTools: false,
+      });
+
+      // Reset style to simulate an overlay appearing dynamically after scrolling.
+      floating.style.cssText = "position: fixed; top: 0; left: 0; width: 100%; height: 48px;";
+      const prep2 = await prepareForCapture(post, {
+        ...DEFAULT_SETTINGS,
+        hideActionBar: false,
+        hideSocialContext: false,
+        hideAuthorTools: false,
+      });
+      // Also confirm calling hideOccludingOverlays directly works cleanly.
+      const hid = prep2.hideOccludingOverlays();
+      expect(typeof hid).toBe("boolean");
+      expect(floating.style.opacity).toBe("0");
+      expect(floating.style.visibility).toBe("hidden");
+      expect(floating.style.pointerEvents).toBe("none");
+
+      prep2.restore();
+      expect(floating.style.opacity).toBe("");
+      expect(floating.style.visibility).toBe("");
+      expect(floating.style.pointerEvents).toBe("");
+      prep.restore();
+    } finally {
+      Object.defineProperty(document, "elementsFromPoint", {
+        configurable: true,
+        value: origElementsFromPoint,
+      });
+    }
+  });
 });

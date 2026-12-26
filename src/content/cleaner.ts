@@ -556,6 +556,15 @@ function isFixedOrSticky(el: HTMLElement): boolean {
   return pos === "fixed" || pos === "sticky";
 }
 
+const KNOWN_OVERLAY_LANDMARKS = [
+  "header",
+  "nav",
+  '[role="banner"]',
+  '[role="navigation"]',
+  '[data-view-name*="nav"]',
+  '[data-view-name*="header"]',
+].join(",");
+
 function collectOverlayElements(postEl: HTMLElement): HTMLElement[] {
   const overlays = new Set<HTMLElement>();
 
@@ -565,28 +574,51 @@ function collectOverlayElements(postEl: HTMLElement): HTMLElement[] {
     }
   }
 
-  // Shallow scan of body descendants (up to depth 3) for any other fixed/sticky bars or chat docks.
-  const scan = (parent: Element, depth: number) => {
-    if (depth > 3) return;
+  // Catch any fixed/sticky semantic nav/header landmarks regardless of DOM nesting depth.
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(KNOWN_OVERLAY_LANDMARKS))) {
+    if (!el.contains(postEl) && !postEl.contains(el) && isFixedOrSticky(el)) {
+      overlays.add(el);
+    }
+  }
+
+  // Deep scan along non-post branches (up to depth 8) for React-nested fixed/sticky navbars & docks.
+  const scan = (parent: Element, depth: number, maxDepth: number) => {
+    if (depth > maxDepth) return;
     for (const child of Array.from(parent.children)) {
       if (!(child instanceof HTMLElement)) continue;
-      if (child === postEl || child.contains(postEl) || postEl.contains(child)) {
-        // Still descend if child contains postEl? No, skip hiding ancestor; descend to check siblings inside it.
-        if (child.contains(postEl)) {
-          scan(child, depth + 1);
-        }
+      if (child === postEl || postEl.contains(child)) {
+        continue;
+      }
+      if (child.contains(postEl)) {
+        scan(child, depth + 1, maxDepth);
         continue;
       }
       if (isFixedOrSticky(child)) {
         overlays.add(child);
       } else {
-        scan(child, depth + 1);
+        scan(child, depth + 1, maxDepth);
       }
     }
   };
 
   if (document.body) {
-    scan(document.body, 0);
+    scan(document.body, 0, 8);
+  }
+
+  // Walk up postEl's ancestors to document.body and scan each sibling subtree (depth 4)
+  // so deeply nested fixed/sticky siblings inside React layout shells are always found.
+  let anc: HTMLElement | null = postEl;
+  while (anc?.parentElement && anc !== document.body) {
+    const parent: HTMLElement = anc.parentElement;
+    for (const sib of Array.from(parent.children)) {
+      if (!(sib instanceof HTMLElement) || sib === anc || sib.contains(postEl)) continue;
+      if (isFixedOrSticky(sib)) {
+        overlays.add(sib);
+      } else {
+        scan(sib, 0, 4);
+      }
+    }
+    anc = parent;
   }
 
   return Array.from(overlays);
@@ -612,6 +644,7 @@ function delay(ms: number): Promise<void> {
 
 export interface CapturePrepResult {
   restore: () => void;
+  hideOccludingOverlays: () => boolean;
 }
 
 export async function prepareForCapture(
@@ -743,12 +776,95 @@ export async function prepareForCapture(
     applyImportant(extensionHost, "display", "none");
   }
 
-  // Hide fixed/sticky page overlays with both opacity: 0 and visibility: hidden so no descendant
-  // with `visibility: visible` can ever show through while preserving sticky element layout.
+  const hiddenOverlays = new Set<HTMLElement>();
+
+  const hideOverlayElement = (el: HTMLElement): boolean => {
+    if (hiddenOverlays.has(el)) return false;
+    hiddenOverlays.add(el);
+    applyImportant(el, "opacity", "0");
+    applyImportant(el, "visibility", "hidden");
+    applyImportant(el, "pointer-events", "none");
+    return true;
+  };
+
+  // Hide fixed/sticky page overlays with opacity: 0, visibility: hidden, and pointer-events: none
+  // so no descendant with `visibility: visible` can ever show through while preserving sticky layout.
   for (const overlayEl of collectOverlayElements(postEl)) {
-    applyImportant(overlayEl, "opacity", "0");
-    applyImportant(overlayEl, "visibility", "hidden");
+    hideOverlayElement(overlayEl);
   }
+
+  // Dynamically probe elements painted on top of postEl at top/bottom bands (catches React-nested
+  // sticky headers, mobile/narrow bottom bars, and floating pills that only appear on scroll).
+  const hideOccludingOverlays = (): boolean => {
+    if (typeof document.elementsFromPoint !== "function") {
+      return false;
+    }
+    const rect = postEl.getBoundingClientRect();
+    const vpW = window.innerWidth;
+    const vpH = window.innerHeight;
+    if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= vpH) {
+      return false;
+    }
+
+    const xs = [rect.left + 20, rect.left + rect.width / 2, rect.right - 20]
+      .map((x) => Math.max(1, Math.min(vpW - 1, Math.round(x))))
+      .filter((x, idx, arr) => arr.indexOf(x) === idx);
+
+    const ys = [
+      4,
+      24,
+      48,
+      Math.max(4, Math.round(rect.top + 8)),
+      vpH - 8,
+      vpH - 36,
+      Math.min(vpH - 4, Math.round(rect.bottom - 8)),
+    ]
+      .filter((y) => y >= 1 && y <= vpH - 1 && y >= rect.top && y <= rect.bottom)
+      .filter((y, idx, arr) => arr.indexOf(y) === idx);
+
+    let hidAny = false;
+    for (const y of ys) {
+      for (const x of xs) {
+        const stack = document.elementsFromPoint(x, y);
+        const postIdx = stack.findIndex((el) => el === postEl || postEl.contains(el));
+        if (postIdx <= 0) continue;
+
+        for (let i = 0; i < postIdx; i++) {
+          const rawEl = stack[i];
+          if (!(rawEl instanceof HTMLElement)) continue;
+          if (rawEl === document.documentElement || rawEl === document.body) continue;
+          if (rawEl === extensionHost || extensionHost?.contains(rawEl)) continue;
+          if (rawEl.contains(postEl)) continue;
+
+          // Climb to outermost fixed/sticky ancestor (or highest positioned overlay not containing postEl).
+          let target: HTMLElement = rawEl;
+          let probe: HTMLElement | null = rawEl;
+          let bestAbs: HTMLElement | null = null;
+          let foundFixed: HTMLElement | null = null;
+
+          while (probe && probe !== document.body && probe !== document.documentElement) {
+            if (probe.contains(postEl)) break;
+            const style = window.getComputedStyle(probe);
+            if (style.position === "fixed" || style.position === "sticky") {
+              foundFixed = probe;
+            } else if (style.position === "absolute" && style.zIndex !== "auto") {
+              bestAbs = probe;
+            }
+            probe = probe.parentElement;
+          }
+
+          target = foundFixed ?? bestAbs ?? rawEl;
+          if (hideOverlayElement(target)) {
+            hidAny = true;
+          }
+        }
+      }
+    }
+
+    return hidAny;
+  };
+
+  hideOccludingOverlays();
 
   // Pause playing videos inside the post for crisp still frames.
   for (const video of Array.from(postEl.querySelectorAll("video"))) {
@@ -778,5 +894,5 @@ export async function prepareForCapture(
     }
   };
 
-  return { restore };
+  return { restore, hideOccludingOverlays };
 }

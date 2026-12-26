@@ -116,6 +116,35 @@ describe("geometry", () => {
       expect(res!.slice.viewportHeight).toBe(727.2);
       expect(res!.slice.srcHeight).toBeCloseTo(400.5, 5);
     });
+
+    it("clamps slices and scroll targets to modal container clipBounds", () => {
+      const modalBounds = { left: 330, top: 80, right: 950, bottom: 720 };
+
+      // Single scroll target honors modal top/bottom margins.
+      expect(computeSingleScrollTarget({ top: 40, bottom: 400 }, 200, 800, 1000, 8, 80, 720)).toBe(
+        152
+      );
+      expect(computeSingleScrollTarget({ top: 200, bottom: 740 }, 200, 800, 1000, 8, 80, 720)).toBe(
+        228
+      );
+
+      // Slice 1 of a tall post inside modal starts at y=80 and ends at y=720 (640px).
+      const s1 = computeSliceGeometry(
+        { left: 362, top: 20, right: 917, bottom: 1036, width: 555, height: 1016 },
+        0,
+        1016,
+        1280,
+        800,
+        modalBounds
+      );
+      expect(s1).not.toBeNull();
+      expect(s1!.slice.srcY).toBe(80);
+      expect(s1!.slice.srcHeight).toBe(640);
+      expect(s1!.slice.destY).toBe(60);
+      // Viewport dimensions stay full window size for exact DPR scaling.
+      expect(s1!.slice.viewportWidth).toBe(1280);
+      expect(s1!.slice.viewportHeight).toBe(800);
+    });
   });
 
   describe("computeTabPosition", () => {
