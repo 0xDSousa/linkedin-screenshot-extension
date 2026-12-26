@@ -48,9 +48,9 @@ const KNOWN_OVERLAY_SELECTORS = [
 const AUTHOR_LINK_SELECTOR = 'a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]';
 
 export const SOCIAL_CONTEXT_TEXT_RE =
-  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|commented|reposted|reacted)(?:\s+this)?)$/i;
+  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested(?:\s+for\s+you)?|from your network|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+and\s+\d+\s+other\s+connections?\s+follow\b.+|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|found\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|love|loved|celebrate|celebrated|support|supported|commented(?:\s+on)?|reposted|reacted(?:\s+to)?|follow|followed)(?:\s+this)?)$/i;
 
-const TIMESTAMP_PATTERN_RE = /\b\d+\s*(?:m|h|d|w|mo|yr)s?\s*[•·]/i;
+const TIMESTAMP_PATTERN_RE = /\b(?:now|\d+\s*(?:m|min|h|hr|d|day|w|wk|mo|yr)s?)\s*[•·]/i;
 
 function getNonButtonText(el: Element): string {
   let out = "";
@@ -109,6 +109,26 @@ function findFirstTimestampElement(postEl: HTMLElement): Element | null {
   return null;
 }
 
+function findFirstNonSocialAuthorLink(postEl: HTMLElement): Element | null {
+  const links = Array.from(postEl.querySelectorAll(AUTHOR_LINK_SELECTOR));
+  for (const link of links) {
+    let anc: Element | null = link.parentElement;
+    let inSocialBanner = false;
+    for (let depth = 0; depth < 3 && anc && anc !== postEl; depth++) {
+      if (containsPostBodyOrTimestamp(anc)) break;
+      if (SOCIAL_CONTEXT_TEXT_RE.test(getNonButtonText(anc))) {
+        inSocialBanner = true;
+        break;
+      }
+      anc = anc.parentElement;
+    }
+    if (!inSocialBanner) {
+      return link;
+    }
+  }
+  return null;
+}
+
 export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null {
   const known = postEl.querySelector<HTMLElement>(KNOWN_SOCIAL_CONTEXT_SELECTORS);
   if (known && postEl.contains(known) && !containsPostBodyOrTimestamp(known)) {
@@ -116,20 +136,23 @@ export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null
   }
 
   const firstTimestamp = findFirstTimestampElement(postEl);
+  // Even without a timestamp, never scan past the first non-social-context author link
+  // so body prose like `<p>Suggested</p>` is never mistakenly removed.
+  const boundaryEl = firstTimestamp ?? findFirstNonSocialAuthorLink(postEl);
 
-  // Scan elements in the upper portion of the post (before the first timestamp, if present).
+  // Scan elements in the upper portion of the post (before the boundary element, if present).
   const elements = Array.from(
     postEl.querySelectorAll<HTMLElement>("div, header, section, p, span")
   );
   let match: HTMLElement | null = null;
 
   for (const el of elements) {
-    if (firstTimestamp) {
-      const pos = el.compareDocumentPosition(firstTimestamp);
-      // Skip elements that contain or follow the timestamp (author header / post body).
+    if (boundaryEl) {
+      const pos = el.compareDocumentPosition(boundaryEl);
+      // Skip elements that contain or follow the boundary (author header / post body).
       if (
-        el === firstTimestamp ||
-        el.contains(firstTimestamp) ||
+        el === boundaryEl ||
+        el.contains(boundaryEl) ||
         !(pos & Node.DOCUMENT_POSITION_FOLLOWING)
       ) {
         continue;
@@ -158,7 +181,7 @@ export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null
 
   while (current.parentElement && current.parentElement !== postEl) {
     const parent = current.parentElement;
-    if (firstTimestamp && parent.contains(firstTimestamp)) break;
+    if (boundaryEl && parent.contains(boundaryEl)) break;
     if (containsPostBodyOrTimestamp(parent)) break;
 
     const parentText = getNonButtonText(parent);
@@ -177,6 +200,27 @@ const BOOST_CONTROL_RE = /^(?:boost|promote)(?:\s+this)?(?:\s+post)?$/i;
 const BOOST_BANNER_TEXT_RE = /^(?:promote|boost)\s+this\s+post\b/i;
 const ANALYTICS_CONTROL_RE = /^(?:view|see|show)\s+(?:post\s+)?analytics$/i;
 
+function isSmallIconImage(img: HTMLImageElement): boolean {
+  const attrW = parseFloat(img.getAttribute("width") ?? "");
+  const attrH = parseFloat(img.getAttribute("height") ?? "");
+  if (Number.isFinite(attrW) && Number.isFinite(attrH) && attrW > 0 && attrH > 0) {
+    return attrW <= 32 && attrH <= 32;
+  }
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    return img.naturalWidth <= 32 && img.naturalHeight <= 32;
+  }
+  const rect = img.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    return rect.width <= 32 && rect.height <= 32;
+  }
+  return false;
+}
+
+function hasMediaImage(el: Element): boolean {
+  const imgs = Array.from(el.querySelectorAll("img"));
+  return imgs.some((img) => !isSmallIconImage(img));
+}
+
 function climbAuthorToolContainer(
   seed: HTMLElement,
   postEl: HTMLElement,
@@ -188,7 +232,7 @@ function climbAuthorToolContainer(
     if (parent.querySelector(AUTHOR_LINK_SELECTOR)) break;
     if (containsPostBodyOrTimestamp(parent)) break;
     if (actionBar?.contains(parent) || (actionBar && parent.contains(actionBar))) break;
-    if (parent.querySelector("img")) break;
+    if (hasMediaImage(parent)) break;
     current = parent;
   }
   return current;
@@ -435,8 +479,11 @@ export function findHeaderControls(postEl: HTMLElement): HTMLElement[] {
       continue;
     }
     if (
-      /open.*menu|control menu|more options|more actions|post options|post actions/i.test(aria) ||
+      /open.*menu|control menu|more options|more actions|post options|post actions|\bactions\s+for\b/i.test(
+        aria
+      ) ||
       /^more$/i.test(aria) ||
+      /^(\.\.\.|…|⋯)$/.test(text) ||
       /^dismiss\b/i.test(aria) ||
       /hide this post/i.test(aria)
     ) {
@@ -660,7 +707,7 @@ export async function prepareForCapture(
     const actionBar = findActionBar(postEl);
     if (actionBar) {
       const prev = actionBar.previousElementSibling;
-      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
         applyImportant(prev, "display", "none");
       }
       for (const commentSection of findCommentSectionsAfterActionBar(actionBar, postEl)) {
@@ -675,7 +722,7 @@ export async function prepareForCapture(
     const countsRow = findSocialCountsRow(postEl);
     if (countsRow) {
       const prev = countsRow.previousElementSibling;
-      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
         applyImportant(prev, "display", "none");
       }
       applyImportant(countsRow, "display", "none");

@@ -416,4 +416,73 @@ describe("cleaner", () => {
     expect(postBody.style.display).toBe("");
     prep.restore();
   });
+
+  it("hides Analytics bar even when it contains a small 16x16 icon img", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post">
+          <div id="author-row">
+            <a href="/in/diogo-sousa/">Diogo Sousa • You</a>
+            <span>4d •</span>
+          </div>
+          <p id="post-body">Post prose here.</p>
+          <img id="photo" src="photo.jpg" width="600" height="400" alt="photo" />
+          <div id="div-before-bar" style="height: 1px;"></div>
+          <div id="bar">
+            <button>Like</button>
+            <button>Comment</button>
+          </div>
+          <div id="analytics-row">
+            <img src="chart-icon.png" width="16" height="16" alt="" />
+            <span>419 impressions</span>
+            <a href="/analytics/post-summary/urn:li:activity:999/">View analytics</a>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const analyticsRow = document.getElementById("analytics-row")!;
+    const divBeforeBar = document.getElementById("div-before-bar")!;
+    const photo = document.getElementById("photo")!;
+
+    expect(findAnalyticsBar(post)).toBe(analyticsRow);
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(analyticsRow.style.display).toBe("none");
+    expect(divBeforeBar.style.display).toBe("none");
+    expect(photo.style.display).toBe("");
+    prep.restore();
+    expect(analyticsRow.style.display).toBe("");
+    expect(divBeforeBar.style.display).toBe("");
+  });
+
+  it("matches extended social-context banners and ignores timestampless body text", () => {
+    const banners = [
+      "Philip Williams and 2 other connections follow James Cuff",
+      "Suggested for you",
+      "From your network",
+    ];
+    for (const label of banners) {
+      document.body.innerHTML = `
+        <div id="post">
+          <div id="banner"><span>${label}</span><button aria-label="Dismiss">x</button></div>
+          <div id="author"><a href="/in/james/">James Cuff</a><span>2h •</span></div>
+          <p>Post copy.</p>
+        </div>
+      `;
+      expect(findSocialContextHeader(document.getElementById("post")!)).toBe(
+        document.getElementById("banner")
+      );
+    }
+
+    // Timestampless post containing `<p>Suggested</p>` in body must NOT match.
+    document.body.innerHTML = `
+      <div id="post">
+        <div id="author"><a href="/in/jane/">Jane Doe</a></div>
+        <p id="body-p">Suggested</p>
+      </div>
+    `;
+    expect(findSocialContextHeader(document.getElementById("post")!)).toBeNull();
+  });
 });

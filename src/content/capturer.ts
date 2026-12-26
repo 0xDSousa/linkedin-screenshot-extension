@@ -79,20 +79,46 @@ function getScrollMetrics(container: HTMLElement | null) {
   };
 }
 
+export class ExtensionContextInvalidatedError extends Error {
+  constructor() {
+    super("Extension context invalidated");
+    this.name = "ExtensionContextInvalidatedError";
+  }
+}
+
 function sendRuntimeMessage(message: RuntimeMessage): Promise<RuntimeResponse> {
   return new Promise((resolve, reject) => {
-    chrome.runtime.sendMessage(message, (response: RuntimeResponse | undefined) => {
-      const lastErr = chrome.runtime.lastError;
-      if (lastErr) {
-        reject(new Error(lastErr.message || "Extension messaging error"));
-        return;
+    if (typeof chrome === "undefined" || !chrome.runtime?.id) {
+      reject(new ExtensionContextInvalidatedError());
+      return;
+    }
+
+    try {
+      chrome.runtime.sendMessage(message, (response: RuntimeResponse | undefined) => {
+        const lastErr = chrome.runtime.lastError;
+        if (lastErr) {
+          const msg = lastErr.message || "Extension messaging error";
+          if (/extension context invalidated/i.test(msg)) {
+            reject(new ExtensionContextInvalidatedError());
+          } else {
+            reject(new Error(msg));
+          }
+          return;
+        }
+        if (!response) {
+          reject(new Error("Empty response from background worker"));
+          return;
+        }
+        resolve(response);
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/extension context invalidated/i.test(msg)) {
+        reject(new ExtensionContextInvalidatedError());
+      } else {
+        reject(err instanceof Error ? err : new Error(msg));
       }
-      if (!response) {
-        reject(new Error("Empty response from background worker"));
-        return;
-      }
-      resolve(response);
-    });
+    }
   });
 }
 
@@ -201,7 +227,21 @@ export async function capturePost(
         await waitFrames(2);
         await waitForImages(postEl);
 
-        const settledRect = postEl.getBoundingClientRect();
+        let settledRect = postEl.getBoundingClientRect();
+        // If lazy layout shifts above the post pushed the uncaptured top edge above the viewport,
+        // perform one corrective scroll up so stitched slices never have a horizontal gap.
+        if (settledRect.top + capturedHeight < -0.5) {
+          const retryMetrics = getScrollMetrics(scrollContainer);
+          const correctedScroll = Math.max(
+            0,
+            retryMetrics.top + settledRect.top + capturedHeight - 8
+          );
+          if (Math.abs(correctedScroll - retryMetrics.top) >= 1) {
+            retryMetrics.setTop(correctedScroll);
+            await waitFrames(2);
+            settledRect = postEl.getBoundingClientRect();
+          }
+        }
         totalHeight = settledRect.height;
 
         const sliceResult = computeSliceGeometry(

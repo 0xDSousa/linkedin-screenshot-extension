@@ -155,4 +155,36 @@ describe("detector", () => {
     `;
     expect(extractAuthorName(post)).toBe("James Cuff");
   });
+
+  it("ignores non-post feed widgets (People you may know, Add to your feed, composer)", () => {
+    document.body.innerHTML = `
+      <main>
+        <div role="listitem" componentkey="composer-1">
+          <a href="/in/diogo-sousa/"><img src="me.jpg" alt="" /></a>
+          <button>Start a post</button>
+          <button>Video</button>
+          <button>Photo</button>
+        </div>
+        <div role="listitem" componentkey="pymk-1">
+          <h3>People you may know</h3>
+          <a href="/in/alice/">Alice</a>
+          <button>Connect</button>
+          <a href="/in/bob/">Bob</a>
+          <button>Connect</button>
+        </div>
+        <div role="listitem" componentkey="add-to-feed-1">
+          <h3>Add to your feed</h3>
+          <a href="/company/acme/">Acme Corp</a>
+          <button>+ Follow</button>
+        </div>
+        <div role="listitem" componentkey="jobs-widget-1">
+          <h3>Jobs recommended for you</h3>
+          <a href="/company/globex/">Globex</a>
+          <p>Staff Engineer · Remote</p>
+        </div>
+      </main>
+    `;
+
+    expect(findPostElements(document, { requireVisible: false })).toEqual([]);
+  });
 });

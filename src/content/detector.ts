@@ -1,4 +1,4 @@
-const LAYER1_SELECTORS = [
+const STRONG_POST_SELECTORS = [
   '[data-urn^="urn:li:activity:"]',
   '[data-urn^="urn:li:aggregate:"]',
   '[data-urn^="urn:li:ugcPost:"]',
@@ -6,8 +6,15 @@ const LAYER1_SELECTORS = [
   '[data-id^="urn:li:aggregate:"]',
   '[data-id^="urn:li:ugcPost:"]',
   '[data-view-name="feed-full-update"]',
-  'main [role="listitem"][componentkey]',
 ].join(",");
+
+const GENERIC_LISTITEM_SELECTOR = 'main [role="listitem"][componentkey]';
+const LAYER1_SELECTORS = `${STRONG_POST_SELECTORS},${GENERIC_LISTITEM_SELECTOR}`;
+
+function isComposerBox(el: Element): boolean {
+  const buttons = Array.from(el.querySelectorAll('button, [role="button"]'));
+  return buttons.some((b) => /^start a post\b/i.test((b.textContent ?? "").trim()));
+}
 
 const ACTION_KINDS = [
   { kind: "like", re: /\b(like|react|celebrate|support|love|insightful|funny)\b/i },
@@ -266,10 +273,16 @@ export function findPostElements(
   const scope: Element =
     root instanceof Document ? (root.querySelector('main, [role="main"]') ?? root.body) : root;
 
-  // Layer 1: stable semantic / data-attribute selectors.
-  const layer1Raw = Array.from(scope.querySelectorAll<HTMLElement>(LAYER1_SELECTORS)).filter(
-    (el) => hasAuthorLink(el) || countActionBarsInSubtree(el) >= 1
-  );
+  // Layer 1: separate strong post attributes from generic feed list items.
+  // Generic listitem cards require BOTH an action bar AND an author link so widgets like
+  // "People you may know", "Add to your feed", or the "Start a post" composer never match.
+  const strongMatches = Array.from(
+    scope.querySelectorAll<HTMLElement>(STRONG_POST_SELECTORS)
+  ).filter((el) => (hasAuthorLink(el) || countActionBarsInSubtree(el) >= 1) && !isComposerBox(el));
+  const genericMatches = Array.from(
+    scope.querySelectorAll<HTMLElement>(GENERIC_LISTITEM_SELECTOR)
+  ).filter((el) => hasAuthorLink(el) && countActionBarsInSubtree(el) >= 1 && !isComposerBox(el));
+  const layer1Raw = Array.from(new Set([...strongMatches, ...genericMatches]));
 
   let candidates: HTMLElement[];
   if (layer1Raw.length > 0) {
@@ -318,9 +331,9 @@ export function findEnclosingPost(
 }
 
 const SOCIAL_CONTEXT_PREFIX_RE =
-  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|commented|reposted|reacted)(?:\s+this)?)$/i;
+  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested(?:\s+for\s+you)?|from your network|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+and\s+\d+\s+other\s+connections?\s+follow\b.+|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|found\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|love|loved|celebrate|celebrated|support|supported|commented(?:\s+on)?|reposted|reacted(?:\s+to)?|follow|followed)(?:\s+this)?)$/i;
 
-const AUTHOR_TIMESTAMP_RE = /\b\d+\s*(?:m|h|d|w|mo|yr)s?\s*[•·]/i;
+const AUTHOR_TIMESTAMP_RE = /\b(?:now|\d+\s*(?:m|min|h|hr|d|day|w|wk|mo|yr)s?)\s*[•·]/i;
 
 function isInsideSocialContextBanner(link: Element, postEl: HTMLElement): boolean {
   let anc: Element | null = link.parentElement;
