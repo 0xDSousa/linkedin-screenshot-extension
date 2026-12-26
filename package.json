@@ -27,7 +27,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
     "@types/chrome": "^0.0.287",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "jsdom": "^31.3.0",
     "typescript": "^5.7.2",
