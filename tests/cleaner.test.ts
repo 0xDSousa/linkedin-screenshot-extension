@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   findActionBar,
+  findAnalyticsBar,
+  findBoostBanner,
   findSocialContextHeader,
   findSocialCountsRow,
   prepareForCapture,
@@ -312,5 +314,106 @@ describe("cleaner", () => {
     `;
     const post = document.getElementById("post")!;
     expect(findSocialContextHeader(post)).toBeNull();
+  });
+
+  it("hides Boost/Promote banner, ... menu, action bar, and Analytics footer on your own post", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post">
+          <div id="boost-row">
+            <span>Promote this post to reach people who matter to you.</span>
+            <button>Boost</button>
+          </div>
+          <hr id="boost-divider" />
+          <div id="author-row">
+            <a href="/in/diogo-sousa/">Diogo Sousa • You</a>
+            <span>Engineering Manager | OWASP Lisboa</span>
+            <span>4d •</span>
+            <button id="menu-btn" aria-label="Open menu">...</button>
+          </div>
+          <p id="post-body">Tomorrow we celebrate a Festivus for the rest of us.</p>
+          <div id="media">
+            <img id="img-1" src="guide.png" alt="guide" />
+            <img id="img-2" src="tree.png" alt="tree" />
+          </div>
+          <div id="bar">
+            <button>Like</button>
+            <button>Comment</button>
+            <button>Repost</button>
+            <button>Send</button>
+          </div>
+          <hr id="analytics-divider" />
+          <div id="analytics-row">
+            <span>419 impressions</span>
+            <a href="/analytics/post-summary/urn:li:activity:999/">View analytics</a>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const boostRow = document.getElementById("boost-row")!;
+    const boostDivider = document.getElementById("boost-divider")!;
+    const authorRow = document.getElementById("author-row")!;
+    const menuBtn = document.getElementById("menu-btn")!;
+    const postBody = document.getElementById("post-body")!;
+    const img1 = document.getElementById("img-1")!;
+    const img2 = document.getElementById("img-2")!;
+    const bar = document.getElementById("bar")!;
+    const analyticsDivider = document.getElementById("analytics-divider")!;
+    const analyticsRow = document.getElementById("analytics-row")!;
+
+    expect(findBoostBanner(post)).toBe(boostRow);
+    expect(findAnalyticsBar(post)).toBe(analyticsRow);
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(boostRow.style.display).toBe("none");
+    expect(boostDivider.style.display).toBe("none");
+    expect(menuBtn.style.opacity).toBe("0");
+    expect(menuBtn.style.visibility).toBe("hidden");
+    expect(bar.style.display).toBe("none");
+    expect(analyticsDivider.style.display).toBe("none");
+    expect(analyticsRow.style.display).toBe("none");
+    expect(authorRow.style.display).toBe("");
+    expect(postBody.style.display).toBe("");
+    expect(img1.style.display).toBe("");
+    expect(img2.style.display).toBe("");
+
+    prep.restore();
+    expect(boostRow.style.display).toBe("");
+    expect(boostDivider.style.display).toBe("");
+    expect(menuBtn.style.opacity).toBe("");
+    expect(menuBtn.style.visibility).toBe("");
+    expect(bar.style.display).toBe("");
+    expect(analyticsDivider.style.display).toBe("");
+    expect(analyticsRow.style.display).toBe("");
+  });
+
+  it("does not hide post prose mentioning impressions or boost this post when no author bars exist", async () => {
+    document.body.innerHTML = `
+      <main>
+        <div id="post">
+          <div id="author-row">
+            <a href="/in/diogo-sousa/">Diogo Sousa • You</a>
+            <span>4d •</span>
+          </div>
+          <p id="post-body">My post got 419 impressions and I did not boost this post at all.</p>
+          <div id="bar">
+            <button>Like</button>
+            <button>Comment</button>
+          </div>
+        </div>
+      </main>
+    `;
+
+    const post = document.getElementById("post")!;
+    const postBody = document.getElementById("post-body")!;
+
+    expect(findBoostBanner(post)).toBeNull();
+    expect(findAnalyticsBar(post)).toBeNull();
+
+    const prep = await prepareForCapture(post, DEFAULT_SETTINGS);
+    expect(postBody.style.display).toBe("");
+    prep.restore();
   });
 });

@@ -57,15 +57,16 @@ When updating the code, run `make build`, click the **Reload** icon on the exten
 
 Click the extension icon in Chrome's toolbar to adjust capture defaults:
 
-| Setting                              | Default | Description                                              |
-| ------------------------------------ | :-----: | -------------------------------------------------------- |
-| Hide Like / Comment / Repost bar     |   On    | Removes the action bar and any open comment box below it |
-| Hide 'Followed by / Liked by' banner |   On    | Removes the top social-context row and trailing divider  |
-| Hide reaction & comment counts       |   Off   | Removes the summary row above the action bar             |
-| Hide header buttons                  |   On    | Hides `+ Follow`, menu (`...`), and dismiss (`×`)        |
-| Auto-expand "...see more"            |   Off   | Clicks `...see more` / `... more` before capturing       |
-| Clip rounded card corners            |   On    | Produces transparent corners matching the card radius    |
-| Side tab placement                   |  Right  | Anchors the floating tab to the `Left` or `Right` edge   |
+| Setting                              | Default | Description                                                            |
+| ------------------------------------ | :-----: | ---------------------------------------------------------------------- |
+| Hide Like / Comment / Repost bar     |   On    | Removes the action bar and any open comment box below it               |
+| Hide 'Followed by / Liked by' banner |   On    | Removes the top social-context row and trailing divider                |
+| Hide Boost & Analytics bars          |   On    | Removes Promote/Boost and impressions/analytics bars on your own posts |
+| Hide reaction & comment counts       |   Off   | Removes the summary row above the action bar                           |
+| Hide header buttons                  |   On    | Hides `+ Follow`, menu (`...`), and dismiss (`×`)                      |
+| Auto-expand "...see more"            |   Off   | Clicks `...see more` / `... more` before capturing                     |
+| Clip rounded card corners            |   On    | Produces transparent corners matching the card radius                  |
+| Side tab placement                   |  Right  | Anchors the floating tab to the `Left` or `Right` edge                 |
 
 ---
 

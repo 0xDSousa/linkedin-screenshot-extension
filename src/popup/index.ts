@@ -4,6 +4,7 @@ import type { ExtensionSettings, TabSide } from "../shared/types";
 const BOOLEAN_KEYS: Array<keyof Omit<ExtensionSettings, "tabSide">> = [
   "hideActionBar",
   "hideSocialContext",
+  "hideAuthorTools",
   "hideSocialCounts",
   "hideHeaderControls",
   "expandSeeMore",

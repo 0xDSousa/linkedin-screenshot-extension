@@ -8,6 +8,20 @@ const KNOWN_SOCIAL_CONTEXT_SELECTORS = [
   '[data-view-name="feed-social-context"]',
 ].join(",");
 
+const KNOWN_BOOST_SELECTORS = [
+  ".boost-post-upsell",
+  ".feed-shared-update-v2__boost-banner",
+  '[data-view-name*="boost"]',
+  '[data-test-id*="boost"]',
+].join(",");
+
+const KNOWN_ANALYTICS_SELECTORS = [
+  ".analytics-entry-point",
+  ".content-analytics-entry-point",
+  ".ca-entry-point",
+  '[data-view-name*="analytics"]',
+].join(",");
+
 const KNOWN_ACTION_BAR_SELECTORS = [
   ".feed-shared-social-action-bar",
   ".social-details-social-actions",
@@ -157,6 +171,111 @@ export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null
   }
 
   return current;
+}
+
+const BOOST_CONTROL_RE = /^(?:boost|promote)(?:\s+this)?(?:\s+post)?$/i;
+const BOOST_BANNER_TEXT_RE = /^(?:promote|boost)\s+this\s+post\b/i;
+const ANALYTICS_CONTROL_RE = /^(?:view|see|show)\s+(?:post\s+)?analytics$/i;
+
+function climbAuthorToolContainer(
+  seed: HTMLElement,
+  postEl: HTMLElement,
+  actionBar: HTMLElement | null
+): HTMLElement {
+  let current = seed;
+  while (current.parentElement && current.parentElement !== postEl) {
+    const parent = current.parentElement;
+    if (parent.querySelector(AUTHOR_LINK_SELECTOR)) break;
+    if (containsPostBodyOrTimestamp(parent)) break;
+    if (actionBar?.contains(parent) || (actionBar && parent.contains(actionBar))) break;
+    if (parent.querySelector("img")) break;
+    current = parent;
+  }
+  return current;
+}
+
+export function findBoostBanner(postEl: HTMLElement): HTMLElement | null {
+  const known = postEl.querySelector<HTMLElement>(KNOWN_BOOST_SELECTORS);
+  if (known && !containsPostBodyOrTimestamp(known) && !known.querySelector(AUTHOR_LINK_SELECTOR)) {
+    return known;
+  }
+
+  const actionBar = findActionBar(postEl);
+  let seed: HTMLElement | null = null;
+
+  const controls = Array.from(postEl.querySelectorAll<HTMLElement>('button, a, [role="button"]'));
+  for (const el of controls) {
+    if (actionBar?.contains(el)) continue;
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    const aria = (el.getAttribute("aria-label") ?? "").trim();
+    if (
+      (text.length > 0 && text.length <= 32 && BOOST_CONTROL_RE.test(text)) ||
+      (aria.length > 0 && aria.length <= 32 && BOOST_CONTROL_RE.test(aria))
+    ) {
+      seed = el;
+      break;
+    }
+  }
+
+  if (!seed) {
+    const firstTimestamp = findFirstTimestampElement(postEl);
+    if (firstTimestamp) {
+      const elements = Array.from(
+        postEl.querySelectorAll<HTMLElement>("div, header, section, p, span")
+      );
+      for (const el of elements) {
+        const pos = el.compareDocumentPosition(firstTimestamp);
+        if (
+          el === firstTimestamp ||
+          el.contains(firstTimestamp) ||
+          !(pos & Node.DOCUMENT_POSITION_FOLLOWING)
+        ) {
+          continue;
+        }
+        if (containsPostBodyOrTimestamp(el) || el.querySelector(AUTHOR_LINK_SELECTOR)) continue;
+        const text = getNonButtonText(el);
+        if (text.length > 0 && text.length <= 140 && BOOST_BANNER_TEXT_RE.test(text)) {
+          seed = el;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!seed) {
+    return null;
+  }
+
+  return climbAuthorToolContainer(seed, postEl, actionBar);
+}
+
+export function findAnalyticsBar(postEl: HTMLElement): HTMLElement | null {
+  const known = postEl.querySelector<HTMLElement>(KNOWN_ANALYTICS_SELECTORS);
+  if (known && !containsPostBodyOrTimestamp(known) && !known.querySelector(AUTHOR_LINK_SELECTOR)) {
+    return known;
+  }
+
+  const actionBar = findActionBar(postEl);
+  let seed: HTMLElement | null = postEl.querySelector<HTMLElement>('a[href*="/analytics/"]');
+
+  if (!seed) {
+    const controls = Array.from(postEl.querySelectorAll<HTMLElement>('a, button, [role="button"]'));
+    for (const el of controls) {
+      if (actionBar?.contains(el)) continue;
+      const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+      const aria = (el.getAttribute("aria-label") ?? "").trim();
+      if (ANALYTICS_CONTROL_RE.test(text) || ANALYTICS_CONTROL_RE.test(aria)) {
+        seed = el;
+        break;
+      }
+    }
+  }
+
+  if (!seed) {
+    return null;
+  }
+
+  return climbAuthorToolContainer(seed, postEl, actionBar);
 }
 
 export function findActionBar(postEl: HTMLElement): HTMLElement | null {
@@ -316,7 +435,8 @@ export function findHeaderControls(postEl: HTMLElement): HTMLElement[] {
       continue;
     }
     if (
-      /open control menu|more options|more actions|post options/i.test(aria) ||
+      /open.*menu|control menu|more options|more actions|post options|post actions/i.test(aria) ||
+      /^more$/i.test(aria) ||
       /^dismiss\b/i.test(aria) ||
       /hide this post/i.test(aria)
     ) {
@@ -343,7 +463,7 @@ function findSeeMoreButton(postEl: HTMLElement): HTMLElement | null {
   for (const btn of buttons) {
     const text = (btn.textContent ?? "").replace(/\s+/g, " ").trim();
     const aria = (btn.getAttribute("aria-label") ?? "").trim();
-    if (/^(…|\.\.\.)?\s*(?:see\s+)?more$/i.test(text) || /^(?:see\s+)?more\b/i.test(aria)) {
+    if (/^(…|\.\.\.)?\s*(?:see\s+)?more$/i.test(text) || /^(?:see|show)\s+more\b/i.test(aria)) {
       return btn;
     }
   }
@@ -498,6 +618,40 @@ export async function prepareForCapture(
           applyImportant(next, "padding-top", "12px");
         }
       }
+    }
+  }
+
+  // Hide author-only Boost/Promote banner and Impressions/View analytics bar on your own posts.
+  if (settings.hideAuthorTools) {
+    const boostBanner = findBoostBanner(postEl);
+    if (boostBanner) {
+      const prev = boostBanner.previousElementSibling;
+      let next = boostBanner.nextElementSibling;
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
+        applyImportant(prev, "display", "none");
+      }
+      applyImportant(boostBanner, "display", "none");
+      if (next instanceof HTMLElement && isEmptyDividerElement(next)) {
+        const afterDivider = next.nextElementSibling;
+        applyImportant(next, "display", "none");
+        next = afterDivider;
+      }
+      if (next instanceof HTMLElement && typeof window.getComputedStyle === "function") {
+        const postPadTop = parseFloat(window.getComputedStyle(postEl).paddingTop || "0");
+        const nextPadTop = parseFloat(window.getComputedStyle(next).paddingTop || "0");
+        if (postPadTop < 8 && nextPadTop < 8) {
+          applyImportant(next, "padding-top", "12px");
+        }
+      }
+    }
+
+    const analyticsBar = findAnalyticsBar(postEl);
+    if (analyticsBar) {
+      const prev = analyticsBar.previousElementSibling;
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
+        applyImportant(prev, "display", "none");
+      }
+      applyImportant(analyticsBar, "display", "none");
     }
   }
 

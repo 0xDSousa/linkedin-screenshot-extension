@@ -39,6 +39,7 @@ describe("settings", () => {
     expect(finalSettings.tabSide).toBe("left");
     expect(finalSettings.hideActionBar).toBe(true);
     expect(finalSettings.hideSocialContext).toBe(true);
+    expect(finalSettings.hideAuthorTools).toBe(true);
     expect(finalSettings.hideHeaderControls).toBe(true);
     expect(finalSettings.roundedCorners).toBe(true);
   });

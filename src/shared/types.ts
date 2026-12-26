@@ -3,6 +3,7 @@ export type TabSide = "right" | "left";
 export interface ExtensionSettings {
   hideActionBar: boolean;
   hideSocialContext: boolean;
+  hideAuthorTools: boolean;
   hideSocialCounts: boolean;
   hideHeaderControls: boolean;
   expandSeeMore: boolean;
@@ -13,6 +14,7 @@ export interface ExtensionSettings {
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   hideActionBar: true,
   hideSocialContext: true,
+  hideAuthorTools: true,
   hideSocialCounts: false,
   hideHeaderControls: true,
   expandSeeMore: false,

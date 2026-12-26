@@ -9,6 +9,10 @@ function normalizeSettings(raw: Partial<ExtensionSettings> | undefined): Extensi
       typeof raw?.hideSocialContext === "boolean"
         ? raw.hideSocialContext
         : DEFAULT_SETTINGS.hideSocialContext,
+    hideAuthorTools:
+      typeof raw?.hideAuthorTools === "boolean"
+        ? raw.hideAuthorTools
+        : DEFAULT_SETTINGS.hideAuthorTools,
     hideSocialCounts:
       typeof raw?.hideSocialCounts === "boolean"
         ? raw.hideSocialCounts
