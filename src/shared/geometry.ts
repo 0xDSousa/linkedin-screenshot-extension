@@ -125,7 +125,8 @@ export function computeTabPosition(
   viewportHeight: number,
   side: TabSide,
   tabWidth = 28,
-  tabHeight = 36
+  tabHeight = 36,
+  anchorCenterY: number | null = null
 ): TabPosition {
   const isVisible =
     postRect.bottom > 24 &&
@@ -164,8 +165,16 @@ export function computeTabPosition(
     }
   }
 
-  // Keep the tab aligned near the upper edge of the card, tracking smoothly as the user scrolls.
-  const preferredTop = postRect.top + 12;
+  // Align vertically with the post author's name when available; otherwise sit slightly below the top edge.
+  let preferredTop = postRect.top + 24;
+  if (
+    typeof anchorCenterY === "number" &&
+    Number.isFinite(anchorCenterY) &&
+    anchorCenterY >= postRect.top &&
+    anchorCenterY <= postRect.bottom
+  ) {
+    preferredTop = Math.max(postRect.top + 16, anchorCenterY - tabHeight / 2);
+  }
   const minViewportTop = 64; // stay clear of LinkedIn's top nav bar when scrolled past the card header
   const maxTopInsidePost = postRect.bottom - tabHeight - 8;
 
@@ -179,4 +188,44 @@ export function computeTabPosition(
     inside,
     visible: true,
   };
+}
+
+/**
+ * Returns true when the pointer is within the sticky hover corridor connecting
+ * the active post card and its floating side-tab button, so brief drifts into
+ * the gutter don't dismiss the button.
+ */
+export function isPointerInStickyZone(
+  clientX: number,
+  clientY: number,
+  postRect: RectLike,
+  tabRect: RectLike | null,
+  side: TabSide
+): boolean {
+  const padRight = side === "right" ? 64 : 16;
+  const padLeft = side === "left" ? 64 : 16;
+  const padY = 16;
+
+  if (
+    clientX >= postRect.left - padLeft &&
+    clientX <= postRect.right + padRight &&
+    clientY >= postRect.top - padY &&
+    clientY <= postRect.bottom + padY
+  ) {
+    return true;
+  }
+
+  if (tabRect && tabRect.width > 0 && tabRect.height > 0) {
+    const tabPad = 24;
+    if (
+      clientX >= tabRect.left - tabPad &&
+      clientX <= tabRect.right + tabPad &&
+      clientY >= tabRect.top - tabPad &&
+      clientY <= tabRect.bottom + tabPad
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }

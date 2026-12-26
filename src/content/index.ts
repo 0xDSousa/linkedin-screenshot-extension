@@ -31,9 +31,13 @@ function init() {
     void handleCapture(postEl);
   });
 
-  function clearActivePost() {
+  function clearActivePost(immediate = false) {
     lastHoveredPost = null;
-    overlay.setActivePost(null);
+    if (immediate) {
+      overlay.hideImmediately();
+    } else {
+      overlay.setActivePost(null);
+    }
   }
 
   function syncRouteAndPosts() {
@@ -42,7 +46,7 @@ function init() {
 
     if (!isSupportedPostPage(lastPathname)) {
       knownPosts.clear();
-      clearActivePost();
+      clearActivePost(true);
       return;
     }
 
@@ -52,7 +56,7 @@ function init() {
       knownPosts.add(el);
     }
     if (lastHoveredPost && !knownPosts.has(lastHoveredPost)) {
-      clearActivePost();
+      clearActivePost(true);
     }
   }
 
@@ -84,7 +88,7 @@ function init() {
       if (err instanceof ExtensionContextInvalidatedError) {
         invalidated = true;
         observer.disconnect();
-        clearActivePost();
+        clearActivePost(true);
         overlay.showToast("Extension updated — refresh this LinkedIn tab", "error", 5000);
         return;
       }
@@ -107,20 +111,40 @@ function init() {
         syncRouteAndPosts();
       }
       if (!isSupportedPostPage(window.location.pathname) || hasBlockingModalOpen()) {
-        clearActivePost();
+        clearActivePost(true);
         return;
       }
 
       const target = event.target;
       // Keep current post active while interacting with our side tab.
       if (target instanceof Node && overlay.hostElement.contains(target)) {
+        overlay.keepAlive();
         return;
       }
 
       const post = findEnclosingPost(target, knownPosts);
+      if (post === null && overlay.isPointerInStickyZone(event.clientX, event.clientY)) {
+        overlay.keepAlive();
+        return;
+      }
+
       if (post !== lastHoveredPost || (post !== null && !overlay.isTabVisible())) {
         lastHoveredPost = post;
         overlay.setActivePost(post);
+      }
+    },
+    { passive: true }
+  );
+
+  // Keep the tab alive as the pointer moves through the sticky gutter corridor toward it.
+  document.addEventListener(
+    "pointermove",
+    (event) => {
+      if (isCapturing || invalidated || !overlay.isTabVisible()) return;
+      if (overlay.isPointerInStickyZone(event.clientX, event.clientY)) {
+        overlay.keepAlive();
+      } else if (lastHoveredPost === null) {
+        overlay.setActivePost(null);
       }
     },
     { passive: true }

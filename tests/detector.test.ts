@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { extractAuthorName, findPostElements } from "../src/content/detector";
+import {
+  extractAuthorName,
+  findAuthorAnchorElement,
+  findPostElements,
+} from "../src/content/detector";
 
 describe("detector", () => {
   it("finds classic data-urn feed posts", () => {
@@ -154,6 +158,26 @@ describe("detector", () => {
       <p>Post content here.</p>
     `;
     expect(extractAuthorName(post)).toBe("James Cuff");
+  });
+
+  it("findAuthorAnchorElement skips top social-context banner and returns author display name span", () => {
+    const post = document.createElement("div");
+    post.innerHTML = `
+      <div class="social-top">
+        <a href="/in/philip-williams/"><span>Followed by <strong>Philip Williams</strong></span></a>
+      </div>
+      <hr />
+      <div class="author-row">
+        <a href="/in/james-cuff/"><img src="avatar.jpg" alt="James" /></a>
+        <a href="/in/james-cuff/">
+          <span id="author-name-span" aria-hidden="true">James Cuff • 2nd</span>
+        </a>
+        <span>9h •</span>
+      </div>
+      <p>Post content here.</p>
+    `;
+    const anchor = findAuthorAnchorElement(post);
+    expect(anchor).toBe(post.querySelector("#author-name-span"));
   });
 
   it("ignores non-post feed widgets (People you may know, Add to your feed, composer)", () => {

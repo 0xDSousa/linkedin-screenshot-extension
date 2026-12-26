@@ -351,6 +351,37 @@ function isInsideSocialContextBanner(link: Element, postEl: HTMLElement): boolea
 }
 
 /**
+ * Finds the visible element displaying the post author's name (skipping any top
+ * social-context banner and avatar-only image links) for vertical side-tab alignment.
+ */
+export function findAuthorAnchorElement(
+  postEl: HTMLElement,
+  excludeEl?: Element | null
+): HTMLElement | null {
+  const links = Array.from(postEl.querySelectorAll<HTMLAnchorElement>(AUTHOR_LINK_SELECTOR));
+
+  for (const link of links) {
+    if (excludeEl?.contains(link)) continue;
+    if (isInsideSocialContextBanner(link, postEl)) continue;
+
+    const ariaHiddenSpans = Array.from(
+      link.querySelectorAll<HTMLElement>('span[aria-hidden="true"]')
+    );
+    for (const span of ariaHiddenSpans) {
+      if (cleanAuthorText(span.textContent ?? "")) {
+        return span;
+      }
+    }
+
+    if (cleanAuthorText(link.textContent ?? "")) {
+      return link;
+    }
+  }
+
+  return null;
+}
+
+/**
  * Extracts a clean author display name from a LinkedIn post card.
  */
 export function extractAuthorName(postEl: HTMLElement, excludeEl?: Element | null): string | null {
