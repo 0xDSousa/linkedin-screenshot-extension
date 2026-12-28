@@ -48,9 +48,9 @@ const KNOWN_OVERLAY_SELECTORS = [
 const AUTHOR_LINK_SELECTOR = 'a[href*="/in/"], a[href*="/company/"], a[href*="/school/"]';
 
 export const SOCIAL_CONTEXT_TEXT_RE =
-  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|commented|reposted|reacted)(?:\s+this)?)$/i;
+  /^(?:followed by\b.+|based on your\b.+|because you\b.+|suggested(?:\s+for\s+you)?|from your network|recommended for you|popular on linkedin|featured|trending|promoted|.+?\s+and\s+\d+\s+other\s+connections?\s+follow\b.+|.+?\s+(?:likes?|liked|loves?|loved|celebrates?|celebrated|supports?|supported|finds?\s+this\s+(?:insightful|funny)|found\s+this\s+(?:insightful|funny)|commented\s+on|reposted|shared|reacted\s+to)\s+this|.+?\s+and\s+\d+\s+others?\s+(?:like|liked|love|loved|celebrate|celebrated|support|supported|commented(?:\s+on)?|reposted|reacted(?:\s+to)?|follow|followed)(?:\s+this)?)$/i;
 
-const TIMESTAMP_PATTERN_RE = /\b\d+\s*(?:m|h|d|w|mo|yr)s?\s*[•·]/i;
+const TIMESTAMP_PATTERN_RE = /\b(?:now|\d+\s*(?:m|min|h|hr|d|day|w|wk|mo|yr)s?)\s*[•·]/i;
 
 function getNonButtonText(el: Element): string {
   let out = "";
@@ -109,6 +109,26 @@ function findFirstTimestampElement(postEl: HTMLElement): Element | null {
   return null;
 }
 
+function findFirstNonSocialAuthorLink(postEl: HTMLElement): Element | null {
+  const links = Array.from(postEl.querySelectorAll(AUTHOR_LINK_SELECTOR));
+  for (const link of links) {
+    let anc: Element | null = link.parentElement;
+    let inSocialBanner = false;
+    for (let depth = 0; depth < 3 && anc && anc !== postEl; depth++) {
+      if (containsPostBodyOrTimestamp(anc)) break;
+      if (SOCIAL_CONTEXT_TEXT_RE.test(getNonButtonText(anc))) {
+        inSocialBanner = true;
+        break;
+      }
+      anc = anc.parentElement;
+    }
+    if (!inSocialBanner) {
+      return link;
+    }
+  }
+  return null;
+}
+
 export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null {
   const known = postEl.querySelector<HTMLElement>(KNOWN_SOCIAL_CONTEXT_SELECTORS);
   if (known && postEl.contains(known) && !containsPostBodyOrTimestamp(known)) {
@@ -116,20 +136,23 @@ export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null
   }
 
   const firstTimestamp = findFirstTimestampElement(postEl);
+  // Even without a timestamp, never scan past the first non-social-context author link
+  // so body prose like `<p>Suggested</p>` is never mistakenly removed.
+  const boundaryEl = firstTimestamp ?? findFirstNonSocialAuthorLink(postEl);
 
-  // Scan elements in the upper portion of the post (before the first timestamp, if present).
+  // Scan elements in the upper portion of the post (before the boundary element, if present).
   const elements = Array.from(
     postEl.querySelectorAll<HTMLElement>("div, header, section, p, span")
   );
   let match: HTMLElement | null = null;
 
   for (const el of elements) {
-    if (firstTimestamp) {
-      const pos = el.compareDocumentPosition(firstTimestamp);
-      // Skip elements that contain or follow the timestamp (author header / post body).
+    if (boundaryEl) {
+      const pos = el.compareDocumentPosition(boundaryEl);
+      // Skip elements that contain or follow the boundary (author header / post body).
       if (
-        el === firstTimestamp ||
-        el.contains(firstTimestamp) ||
+        el === boundaryEl ||
+        el.contains(boundaryEl) ||
         !(pos & Node.DOCUMENT_POSITION_FOLLOWING)
       ) {
         continue;
@@ -158,7 +181,7 @@ export function findSocialContextHeader(postEl: HTMLElement): HTMLElement | null
 
   while (current.parentElement && current.parentElement !== postEl) {
     const parent = current.parentElement;
-    if (firstTimestamp && parent.contains(firstTimestamp)) break;
+    if (boundaryEl && parent.contains(boundaryEl)) break;
     if (containsPostBodyOrTimestamp(parent)) break;
 
     const parentText = getNonButtonText(parent);
@@ -177,6 +200,27 @@ const BOOST_CONTROL_RE = /^(?:boost|promote)(?:\s+this)?(?:\s+post)?$/i;
 const BOOST_BANNER_TEXT_RE = /^(?:promote|boost)\s+this\s+post\b/i;
 const ANALYTICS_CONTROL_RE = /^(?:view|see|show)\s+(?:post\s+)?analytics$/i;
 
+function isSmallIconImage(img: HTMLImageElement): boolean {
+  const attrW = parseFloat(img.getAttribute("width") ?? "");
+  const attrH = parseFloat(img.getAttribute("height") ?? "");
+  if (Number.isFinite(attrW) && Number.isFinite(attrH) && attrW > 0 && attrH > 0) {
+    return attrW <= 32 && attrH <= 32;
+  }
+  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+    return img.naturalWidth <= 32 && img.naturalHeight <= 32;
+  }
+  const rect = img.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    return rect.width <= 32 && rect.height <= 32;
+  }
+  return false;
+}
+
+function hasMediaImage(el: Element): boolean {
+  const imgs = Array.from(el.querySelectorAll("img"));
+  return imgs.some((img) => !isSmallIconImage(img));
+}
+
 function climbAuthorToolContainer(
   seed: HTMLElement,
   postEl: HTMLElement,
@@ -188,7 +232,7 @@ function climbAuthorToolContainer(
     if (parent.querySelector(AUTHOR_LINK_SELECTOR)) break;
     if (containsPostBodyOrTimestamp(parent)) break;
     if (actionBar?.contains(parent) || (actionBar && parent.contains(actionBar))) break;
-    if (parent.querySelector("img")) break;
+    if (hasMediaImage(parent)) break;
     current = parent;
   }
   return current;
@@ -435,8 +479,11 @@ export function findHeaderControls(postEl: HTMLElement): HTMLElement[] {
       continue;
     }
     if (
-      /open.*menu|control menu|more options|more actions|post options|post actions/i.test(aria) ||
+      /open.*menu|control menu|more options|more actions|post options|post actions|\bactions\s+for\b/i.test(
+        aria
+      ) ||
       /^more$/i.test(aria) ||
+      /^(\.\.\.|…|⋯)$/.test(text) ||
       /^dismiss\b/i.test(aria) ||
       /hide this post/i.test(aria)
     ) {
@@ -509,6 +556,15 @@ function isFixedOrSticky(el: HTMLElement): boolean {
   return pos === "fixed" || pos === "sticky";
 }
 
+const KNOWN_OVERLAY_LANDMARKS = [
+  "header",
+  "nav",
+  '[role="banner"]',
+  '[role="navigation"]',
+  '[data-view-name*="nav"]',
+  '[data-view-name*="header"]',
+].join(",");
+
 function collectOverlayElements(postEl: HTMLElement): HTMLElement[] {
   const overlays = new Set<HTMLElement>();
 
@@ -518,28 +574,51 @@ function collectOverlayElements(postEl: HTMLElement): HTMLElement[] {
     }
   }
 
-  // Shallow scan of body descendants (up to depth 3) for any other fixed/sticky bars or chat docks.
-  const scan = (parent: Element, depth: number) => {
-    if (depth > 3) return;
+  // Catch any fixed/sticky semantic nav/header landmarks regardless of DOM nesting depth.
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(KNOWN_OVERLAY_LANDMARKS))) {
+    if (!el.contains(postEl) && !postEl.contains(el) && isFixedOrSticky(el)) {
+      overlays.add(el);
+    }
+  }
+
+  // Deep scan along non-post branches (up to depth 8) for React-nested fixed/sticky navbars & docks.
+  const scan = (parent: Element, depth: number, maxDepth: number) => {
+    if (depth > maxDepth) return;
     for (const child of Array.from(parent.children)) {
       if (!(child instanceof HTMLElement)) continue;
-      if (child === postEl || child.contains(postEl) || postEl.contains(child)) {
-        // Still descend if child contains postEl? No, skip hiding ancestor; descend to check siblings inside it.
-        if (child.contains(postEl)) {
-          scan(child, depth + 1);
-        }
+      if (child === postEl || postEl.contains(child)) {
+        continue;
+      }
+      if (child.contains(postEl)) {
+        scan(child, depth + 1, maxDepth);
         continue;
       }
       if (isFixedOrSticky(child)) {
         overlays.add(child);
       } else {
-        scan(child, depth + 1);
+        scan(child, depth + 1, maxDepth);
       }
     }
   };
 
   if (document.body) {
-    scan(document.body, 0);
+    scan(document.body, 0, 8);
+  }
+
+  // Walk up postEl's ancestors to document.body and scan each sibling subtree (depth 4)
+  // so deeply nested fixed/sticky siblings inside React layout shells are always found.
+  let anc: HTMLElement | null = postEl;
+  while (anc?.parentElement && anc !== document.body) {
+    const parent: HTMLElement = anc.parentElement;
+    for (const sib of Array.from(parent.children)) {
+      if (!(sib instanceof HTMLElement) || sib === anc || sib.contains(postEl)) continue;
+      if (isFixedOrSticky(sib)) {
+        overlays.add(sib);
+      } else {
+        scan(sib, 0, 4);
+      }
+    }
+    anc = parent;
   }
 
   return Array.from(overlays);
@@ -565,6 +644,7 @@ function delay(ms: number): Promise<void> {
 
 export interface CapturePrepResult {
   restore: () => void;
+  hideOccludingOverlays: () => boolean;
 }
 
 export async function prepareForCapture(
@@ -660,7 +740,7 @@ export async function prepareForCapture(
     const actionBar = findActionBar(postEl);
     if (actionBar) {
       const prev = actionBar.previousElementSibling;
-      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
         applyImportant(prev, "display", "none");
       }
       for (const commentSection of findCommentSectionsAfterActionBar(actionBar, postEl)) {
@@ -675,7 +755,7 @@ export async function prepareForCapture(
     const countsRow = findSocialCountsRow(postEl);
     if (countsRow) {
       const prev = countsRow.previousElementSibling;
-      if (prev instanceof HTMLElement && prev.tagName === "HR") {
+      if (prev instanceof HTMLElement && isEmptyDividerElement(prev)) {
         applyImportant(prev, "display", "none");
       }
       applyImportant(countsRow, "display", "none");
@@ -696,12 +776,95 @@ export async function prepareForCapture(
     applyImportant(extensionHost, "display", "none");
   }
 
-  // Hide fixed/sticky page overlays with both opacity: 0 and visibility: hidden so no descendant
-  // with `visibility: visible` can ever show through while preserving sticky element layout.
+  const hiddenOverlays = new Set<HTMLElement>();
+
+  const hideOverlayElement = (el: HTMLElement): boolean => {
+    if (hiddenOverlays.has(el)) return false;
+    hiddenOverlays.add(el);
+    applyImportant(el, "opacity", "0");
+    applyImportant(el, "visibility", "hidden");
+    applyImportant(el, "pointer-events", "none");
+    return true;
+  };
+
+  // Hide fixed/sticky page overlays with opacity: 0, visibility: hidden, and pointer-events: none
+  // so no descendant with `visibility: visible` can ever show through while preserving sticky layout.
   for (const overlayEl of collectOverlayElements(postEl)) {
-    applyImportant(overlayEl, "opacity", "0");
-    applyImportant(overlayEl, "visibility", "hidden");
+    hideOverlayElement(overlayEl);
   }
+
+  // Dynamically probe elements painted on top of postEl at top/bottom bands (catches React-nested
+  // sticky headers, mobile/narrow bottom bars, and floating pills that only appear on scroll).
+  const hideOccludingOverlays = (): boolean => {
+    if (typeof document.elementsFromPoint !== "function") {
+      return false;
+    }
+    const rect = postEl.getBoundingClientRect();
+    const vpW = window.innerWidth;
+    const vpH = window.innerHeight;
+    if (rect.width <= 0 || rect.height <= 0 || rect.bottom <= 0 || rect.top >= vpH) {
+      return false;
+    }
+
+    const xs = [rect.left + 20, rect.left + rect.width / 2, rect.right - 20]
+      .map((x) => Math.max(1, Math.min(vpW - 1, Math.round(x))))
+      .filter((x, idx, arr) => arr.indexOf(x) === idx);
+
+    const ys = [
+      4,
+      24,
+      48,
+      Math.max(4, Math.round(rect.top + 8)),
+      vpH - 8,
+      vpH - 36,
+      Math.min(vpH - 4, Math.round(rect.bottom - 8)),
+    ]
+      .filter((y) => y >= 1 && y <= vpH - 1 && y >= rect.top && y <= rect.bottom)
+      .filter((y, idx, arr) => arr.indexOf(y) === idx);
+
+    let hidAny = false;
+    for (const y of ys) {
+      for (const x of xs) {
+        const stack = document.elementsFromPoint(x, y);
+        const postIdx = stack.findIndex((el) => el === postEl || postEl.contains(el));
+        if (postIdx <= 0) continue;
+
+        for (let i = 0; i < postIdx; i++) {
+          const rawEl = stack[i];
+          if (!(rawEl instanceof HTMLElement)) continue;
+          if (rawEl === document.documentElement || rawEl === document.body) continue;
+          if (rawEl === extensionHost || extensionHost?.contains(rawEl)) continue;
+          if (rawEl.contains(postEl)) continue;
+
+          // Climb to outermost fixed/sticky ancestor (or highest positioned overlay not containing postEl).
+          let target: HTMLElement = rawEl;
+          let probe: HTMLElement | null = rawEl;
+          let bestAbs: HTMLElement | null = null;
+          let foundFixed: HTMLElement | null = null;
+
+          while (probe && probe !== document.body && probe !== document.documentElement) {
+            if (probe.contains(postEl)) break;
+            const style = window.getComputedStyle(probe);
+            if (style.position === "fixed" || style.position === "sticky") {
+              foundFixed = probe;
+            } else if (style.position === "absolute" && style.zIndex !== "auto") {
+              bestAbs = probe;
+            }
+            probe = probe.parentElement;
+          }
+
+          target = foundFixed ?? bestAbs ?? rawEl;
+          if (hideOverlayElement(target)) {
+            hidAny = true;
+          }
+        }
+      }
+    }
+
+    return hidAny;
+  };
+
+  hideOccludingOverlays();
 
   // Pause playing videos inside the post for crisp still frames.
   for (const video of Array.from(postEl.querySelectorAll("video"))) {
@@ -731,5 +894,5 @@ export async function prepareForCapture(
     }
   };
 
-  return { restore };
+  return { restore, hideOccludingOverlays };
 }

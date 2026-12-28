@@ -4,6 +4,7 @@ import {
   computeSingleScrollTarget,
   computeSliceGeometry,
   computeTabPosition,
+  isPointerInStickyZone,
 } from "../src/shared/geometry";
 
 describe("geometry", () => {
@@ -115,6 +116,35 @@ describe("geometry", () => {
       expect(res!.slice.viewportHeight).toBe(727.2);
       expect(res!.slice.srcHeight).toBeCloseTo(400.5, 5);
     });
+
+    it("clamps slices and scroll targets to modal container clipBounds", () => {
+      const modalBounds = { left: 330, top: 80, right: 950, bottom: 720 };
+
+      // Single scroll target honors modal top/bottom margins.
+      expect(computeSingleScrollTarget({ top: 40, bottom: 400 }, 200, 800, 1000, 8, 80, 720)).toBe(
+        152
+      );
+      expect(computeSingleScrollTarget({ top: 200, bottom: 740 }, 200, 800, 1000, 8, 80, 720)).toBe(
+        228
+      );
+
+      // Slice 1 of a tall post inside modal starts at y=80 and ends at y=720 (640px).
+      const s1 = computeSliceGeometry(
+        { left: 362, top: 20, right: 917, bottom: 1036, width: 555, height: 1016 },
+        0,
+        1016,
+        1280,
+        800,
+        modalBounds
+      );
+      expect(s1).not.toBeNull();
+      expect(s1!.slice.srcY).toBe(80);
+      expect(s1!.slice.srcHeight).toBe(640);
+      expect(s1!.slice.destY).toBe(60);
+      // Viewport dimensions stay full window size for exact DPR scaling.
+      expect(s1!.slice.viewportWidth).toBe(1280);
+      expect(s1!.slice.viewportHeight).toBe(800);
+    });
   });
 
   describe("computeTabPosition", () => {
@@ -130,7 +160,34 @@ describe("geometry", () => {
       expect(pos.visible).toBe(true);
       expect(pos.inside).toBe(false);
       expect(pos.left).toBe(915);
-      expect(pos.top).toBe(132);
+      expect(pos.top).toBe(144);
+    });
+
+    it("aligns tab vertically with author name anchor below a top banner", () => {
+      const pos = computeTabPosition(
+        { left: 360, top: 120, right: 915, bottom: 520, width: 555, height: 400 },
+        1280,
+        800,
+        "right",
+        28,
+        36,
+        186 // center of author name sitting 66px below post top (under a "Followed by" banner)
+      );
+      expect(pos.visible).toBe(true);
+      expect(pos.top).toBe(168); // 186 - 36/2
+    });
+
+    it("clamps author-aligned tab to clear top navbar when scrolled down", () => {
+      const pos = computeTabPosition(
+        { left: 360, top: 10, right: 915, bottom: 410, width: 555, height: 400 },
+        1280,
+        800,
+        "right",
+        28,
+        36,
+        50
+      );
+      expect(pos.top).toBe(64);
     });
 
     it("tucks tab inside the corner when viewport is too narrow", () => {
@@ -181,6 +238,23 @@ describe("geometry", () => {
         36
       );
       expect(pos.visible).toBe(false);
+    });
+  });
+
+  describe("isPointerInStickyZone", () => {
+    const postRect = { left: 360, top: 120, right: 915, bottom: 520, width: 555, height: 400 };
+    const rightTabRect = { left: 915, top: 168, right: 943, bottom: 204, width: 28, height: 36 };
+    const leftTabRect = { left: 332, top: 168, right: 360, bottom: 204, width: 28, height: 36 };
+
+    it("keeps zone active inside right gutter corridor and 24px buffer around tab", () => {
+      expect(isPointerInStickyZone(960, 185, postRect, rightTabRect, "right")).toBe(true);
+      expect(isPointerInStickyZone(965, 225, postRect, rightTabRect, "right")).toBe(true);
+      expect(isPointerInStickyZone(995, 260, postRect, rightTabRect, "right")).toBe(false);
+    });
+
+    it("keeps zone active inside left gutter corridor when tab is on the left", () => {
+      expect(isPointerInStickyZone(310, 185, postRect, leftTabRect, "left")).toBe(true);
+      expect(isPointerInStickyZone(280, 300, postRect, leftTabRect, "left")).toBe(false);
     });
   });
 });

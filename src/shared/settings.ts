@@ -32,11 +32,15 @@ function normalizeSettings(raw: Partial<ExtensionSettings> | undefined): Extensi
 }
 
 export async function loadSettings(): Promise<ExtensionSettings> {
-  if (typeof chrome === "undefined" || !chrome.storage?.sync) {
+  if (typeof chrome === "undefined" || !chrome.runtime?.id || !chrome.storage?.sync) {
     return { ...DEFAULT_SETTINGS };
   }
-  const stored = await chrome.storage.sync.get(DEFAULT_SETTINGS);
-  return normalizeSettings(stored as Partial<ExtensionSettings>);
+  try {
+    const stored = await chrome.storage.sync.get<ExtensionSettings>(DEFAULT_SETTINGS);
+    return normalizeSettings(stored);
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
 }
 
 let saveQueue: Promise<unknown> = Promise.resolve();
@@ -45,7 +49,7 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
   const result = saveQueue.then(async () => {
     const current = await loadSettings();
     const next = normalizeSettings({ ...current, ...partial });
-    if (typeof chrome !== "undefined" && chrome.storage?.sync) {
+    if (typeof chrome !== "undefined" && chrome.runtime?.id && chrome.storage?.sync) {
       await chrome.storage.sync.set(next);
     }
     return next;

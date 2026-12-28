@@ -9,6 +9,13 @@ export interface RectLike {
   height: number;
 }
 
+export interface ClipBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface TabPosition {
   left: number;
   top: number;
@@ -25,17 +32,19 @@ export function computeSingleScrollTarget(
   currentScrollTop: number,
   viewportHeight: number,
   maxScrollTop: number,
-  margin = 8
+  margin = 8,
+  clipTop = 0,
+  clipBottom = viewportHeight
 ): number | null {
-  if (rect.top >= margin && rect.bottom <= viewportHeight - margin) {
+  if (rect.top >= clipTop + margin && rect.bottom <= clipBottom - margin) {
     return null;
   }
 
   let target: number;
-  if (rect.top < margin) {
-    target = currentScrollTop + rect.top - margin;
+  if (rect.top < clipTop + margin) {
+    target = currentScrollTop + rect.top - (clipTop + margin);
   } else {
-    target = currentScrollTop + (rect.bottom - (viewportHeight - margin));
+    target = currentScrollTop + (rect.bottom - (clipBottom - margin));
   }
 
   const clamped = Math.max(0, Math.min(maxScrollTop, target));
@@ -66,28 +75,34 @@ export function computeSliceGeometry(
   capturedHeight: number,
   postHeight: number,
   viewportWidth: number,
-  viewportHeight: number
+  viewportHeight: number,
+  clipBounds?: ClipBounds
 ): { slice: SliceSpec; nextCapturedHeight: number } | null {
   const remaining = postHeight - capturedHeight;
   if (remaining <= 0.5) {
     return null;
   }
 
-  // Document-relative y of the uncaptured portion inside the viewport.
-  const sliceTopInViewport = rect.top + capturedHeight;
-  const sliceBottomInViewport = Math.min(rect.top + postHeight, viewportHeight);
+  const minLeft = clipBounds ? Math.max(0, clipBounds.left) : 0;
+  const maxRight = clipBounds ? Math.min(viewportWidth, clipBounds.right) : viewportWidth;
+  const minTop = clipBounds ? Math.max(0, clipBounds.top) : 0;
+  const maxBottom = clipBounds ? Math.min(viewportHeight, clipBounds.bottom) : viewportHeight;
 
-  const clampedTop = Math.max(0, sliceTopInViewport);
-  const clampedBottom = Math.min(viewportHeight, sliceBottomInViewport);
+  // Document-relative y of the uncaptured portion inside the effective visible bounds.
+  const sliceTopInViewport = rect.top + capturedHeight;
+  const sliceBottomInViewport = Math.min(rect.top + postHeight, maxBottom);
+
+  const clampedTop = Math.max(minTop, sliceTopInViewport);
+  const clampedBottom = Math.min(maxBottom, sliceBottomInViewport);
   const rawHeight = clampedBottom - clampedTop;
 
   if (rawHeight <= 0.5) {
     return null;
   }
 
-  // Clamp horizontal bounds to the viewport in case the card extends past an edge.
-  const clampedLeft = Math.max(0, rect.left);
-  const clampedRight = Math.min(viewportWidth, rect.right);
+  // Clamp horizontal bounds to the effective visible bounds.
+  const clampedLeft = Math.max(minLeft, rect.left);
+  const clampedRight = Math.min(maxRight, rect.right);
   const rawWidth = clampedRight - clampedLeft;
 
   if (rawWidth <= 0.5) {
@@ -125,7 +140,8 @@ export function computeTabPosition(
   viewportHeight: number,
   side: TabSide,
   tabWidth = 28,
-  tabHeight = 36
+  tabHeight = 36,
+  anchorCenterY: number | null = null
 ): TabPosition {
   const isVisible =
     postRect.bottom > 24 &&
@@ -164,8 +180,16 @@ export function computeTabPosition(
     }
   }
 
-  // Keep the tab aligned near the upper edge of the card, tracking smoothly as the user scrolls.
-  const preferredTop = postRect.top + 12;
+  // Align vertically with the post author's name when available; otherwise sit slightly below the top edge.
+  let preferredTop = postRect.top + 24;
+  if (
+    typeof anchorCenterY === "number" &&
+    Number.isFinite(anchorCenterY) &&
+    anchorCenterY >= postRect.top &&
+    anchorCenterY <= postRect.bottom
+  ) {
+    preferredTop = Math.max(postRect.top + 16, anchorCenterY - tabHeight / 2);
+  }
   const minViewportTop = 64; // stay clear of LinkedIn's top nav bar when scrolled past the card header
   const maxTopInsidePost = postRect.bottom - tabHeight - 8;
 
@@ -179,4 +203,44 @@ export function computeTabPosition(
     inside,
     visible: true,
   };
+}
+
+/**
+ * Returns true when the pointer is within the sticky hover corridor connecting
+ * the active post card and its floating side-tab button, so brief drifts into
+ * the gutter don't dismiss the button.
+ */
+export function isPointerInStickyZone(
+  clientX: number,
+  clientY: number,
+  postRect: RectLike,
+  tabRect: RectLike | null,
+  side: TabSide
+): boolean {
+  const padRight = side === "right" ? 64 : 16;
+  const padLeft = side === "left" ? 64 : 16;
+  const padY = 16;
+
+  if (
+    clientX >= postRect.left - padLeft &&
+    clientX <= postRect.right + padRight &&
+    clientY >= postRect.top - padY &&
+    clientY <= postRect.bottom + padY
+  ) {
+    return true;
+  }
+
+  if (tabRect && tabRect.width > 0 && tabRect.height > 0) {
+    const tabPad = 24;
+    if (
+      clientX >= tabRect.left - tabPad &&
+      clientX <= tabRect.right + tabPad &&
+      clientY >= tabRect.top - tabPad &&
+      clientY <= tabRect.bottom + tabPad
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }

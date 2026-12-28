@@ -1,10 +1,11 @@
-import { computeTabPosition } from "../shared/geometry";
+import { computeTabPosition, isPointerInStickyZone } from "../shared/geometry";
 import type { TabSide } from "../shared/types";
+import { findAuthorAnchorElement } from "./detector";
 
 const HOST_ID = "li-screenshot-ext-root";
 const TAB_WIDTH = 28;
 const TAB_HEIGHT = 36;
-const HOVER_GRACE_MS = 180;
+const HOVER_GRACE_MS = 900;
 
 const CAMERA_ICON_SVG = `
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -50,6 +51,13 @@ const STYLES = `
   transform: scale(0.92);
   transition: opacity 0.12s ease, transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
   visibility: hidden;
+}
+
+/* Invisible hit-area apron around the button so near-edge hover/clicks stay locked on. */
+.tab-btn::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
 }
 
 .tab-btn.visible {
@@ -174,6 +182,7 @@ export class PostTabOverlay {
   private readonly toast: HTMLDivElement;
 
   private activePost: HTMLElement | null = null;
+  private activeAuthorAnchor: HTMLElement | null = null;
   private tabSide: TabSide;
   private isButtonHovered = false;
   private isCapturing = false;
@@ -257,9 +266,34 @@ export class PostTabOverlay {
 
     if (this.activePost !== postEl) {
       this.activePost = postEl;
+      this.activeAuthorAnchor = findAuthorAnchorElement(postEl);
       this.syncTheme();
     }
     this.repositionNow();
+  }
+
+  public keepAlive(): void {
+    this.clearHideTimer();
+  }
+
+  public hideImmediately(): void {
+    this.clearHideTimer();
+    this.activePost = null;
+    this.activeAuthorAnchor = null;
+    this.button.classList.remove("visible");
+  }
+
+  public isPointerInStickyZone(clientX: number, clientY: number): boolean {
+    if (!this.activePost?.isConnected || !this.isTabVisible()) {
+      return false;
+    }
+    return isPointerInStickyZone(
+      clientX,
+      clientY,
+      this.activePost.getBoundingClientRect(),
+      this.button.getBoundingClientRect(),
+      this.tabSide
+    );
   }
 
   public setCapturing(capturing: boolean): void {
@@ -311,6 +345,7 @@ export class PostTabOverlay {
     this.hideTimer = window.setTimeout(() => {
       if (!this.isButtonHovered && !this.isCapturing) {
         this.activePost = null;
+        this.activeAuthorAnchor = null;
         this.button.classList.remove("visible");
       }
       this.hideTimer = null;
@@ -328,8 +363,17 @@ export class PostTabOverlay {
   private repositionNow(): void {
     if (!this.activePost?.isConnected) {
       this.activePost = null;
+      this.activeAuthorAnchor = null;
       this.button.classList.remove("visible");
       return;
+    }
+
+    let anchorCenterY: number | null = null;
+    if (this.activeAuthorAnchor?.isConnected) {
+      const anchorRect = this.activeAuthorAnchor.getBoundingClientRect();
+      if (anchorRect.height > 0 && anchorRect.width > 0) {
+        anchorCenterY = anchorRect.top + anchorRect.height / 2;
+      }
     }
 
     const rect = this.activePost.getBoundingClientRect();
@@ -339,7 +383,8 @@ export class PostTabOverlay {
       window.innerHeight,
       this.tabSide,
       TAB_WIDTH,
-      TAB_HEIGHT
+      TAB_HEIGHT,
+      anchorCenterY
     );
 
     if (!pos.visible) {

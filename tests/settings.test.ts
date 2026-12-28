@@ -11,6 +11,7 @@ describe("settings", () => {
     let store: Record<string, unknown> = { ...DEFAULT_SETTINGS };
 
     vi.stubGlobal("chrome", {
+      runtime: { id: "test-ext-id" },
       storage: {
         sync: {
           get: async (defaults: Record<string, unknown>) => {
@@ -49,6 +50,7 @@ describe("settings", () => {
     let failNext = true;
 
     vi.stubGlobal("chrome", {
+      runtime: { id: "test-ext-id" },
       storage: {
         sync: {
           get: async (defaults: Record<string, unknown>) => ({ ...defaults, ...store }),
