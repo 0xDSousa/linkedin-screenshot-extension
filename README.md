@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="LinkedIn Post Screenshot — One-click clutter-free PNG captures right from your feed" width="100%" />
+  <img src="assets/banner.svg" alt="LinkedIn Post Screenshot: One-click clutter-free PNG captures right from your feed" width="100%" />
 </p>
 
 <p align="center">
@@ -15,15 +15,15 @@ A lightweight Manifest V3 Chrome extension that floats a slim camera side-tab bu
 
 ## Key Features
 
-- **Slim floating side tab:** Rendered inside a single Shadow DOM host on `document.body` so LinkedIn's `overflow: hidden` never clips the button and it never leaks into screenshots. Automatically tucks inside the card corner on narrow viewports and matches light/dark mode.
-- **Clutter-free core post by default:**
+- **Floating side tab:** Rendered inside a single Shadow DOM host on `document.body` so LinkedIn's `overflow: hidden` never clips the button and it never leaks into screenshots. Automatically tucks inside the card corner on narrow viewports and matches light/dark mode.
+- **Clean capture by default:**
   - Strips the bottom Like / Comment / Repost / Send bar (plus its divider and any open comment box).
   - Strips the top social-context banner (`Followed by ...`, `X likes/commented/reposted this`, `Suggested`, etc.) and its trailing divider.
   - Hides header controls (`+ Follow`, `...`, `×`) and temporarily hides LinkedIn's fixed navbar, messaging dock, and floating pills during capture, restoring everything immediately in a `finally` block.
   - Clips output PNG corners to the card's computed `border-radius` for crisp transparent corners.
-- **Tall post support:** Automatically scrolls and stitches posts taller than the viewport in `OffscreenCanvas`, pacing `chrome.tabs.captureVisibleTab` calls to respect Chrome's rate limit.
-- **Resilient DOM detection:** Layers semantic/data attributes (`data-urn`, `data-id`, `data-view-name`) with a class-agnostic structural fallback for obfuscated React markup, and deduplicates nested reposts so the outer card is captured.
-- **Smart filenames:** Downloads PNGs as `linkedin-<author>-<YYYY-MM-DD-HHmmss>.png`, skipping social-context links so filenames credit the post author.
+- **Tall posts:** Automatically scrolls and stitches posts taller than the viewport in `OffscreenCanvas`, pacing `chrome.tabs.captureVisibleTab` calls to respect Chrome's rate limit.
+- **DOM detection:** Layers semantic/data attributes (`data-urn`, `data-id`, `data-view-name`) with a class-agnostic structural fallback for obfuscated React markup, and deduplicates nested reposts so the outer card is captured.
+- **Filenames:** Downloads PNGs as `linkedin-<author>-<YYYY-MM-DD-HHmmss>.png`, skipping social-context links so filenames credit the post author.
 
 ---
 
