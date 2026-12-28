@@ -36,8 +36,8 @@ export async function loadSettings(): Promise<ExtensionSettings> {
     return { ...DEFAULT_SETTINGS };
   }
   try {
-    const stored = await chrome.storage.sync.get(DEFAULT_SETTINGS);
-    return normalizeSettings(stored as Partial<ExtensionSettings>);
+    const stored = await chrome.storage.sync.get<ExtensionSettings>(DEFAULT_SETTINGS);
+    return normalizeSettings(stored);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
